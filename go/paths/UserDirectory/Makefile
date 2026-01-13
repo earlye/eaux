@@ -2,16 +2,22 @@ MODULE=$(shell grep ^module go.mod | awk '{print $$2}')
 GOFILES=$(shell find . -type f -name "*.go")
 SEMVER=0.0.1
 VERTAG=-$(shell git rev-parse --short HEAD || echo "0000000")
-PATH := $(PATH):$(HOME)/go/bin
+GIT_ROOT:=$(shell git rev-parse --show-toplevel)
+export PATH := $(PATH):$(HOME)/go/bin:$(GIT_ROOT)/scripts
 PACKAGE_DIRS:=$(filter-out ./, $(sort $(dir $(GOFILES))))
 DEPENDENCY_FILES:=$(patsubst %,%.dependencies,$(PACKAGE_DIRS))
 SHELL=/bin/bash -euo pipefail
-DECOLOR:=$(shell ./decolor.sh)
+DECOLOR:=$(shell $(GIT_ROOT)/scripts/decolor.sh)
 EXECUTABLE=bin/test
 
-$(info Entering directory `$(shell pwd)') # '`
+$(info Entering directory `$(shell pwd)') # '
 
 all: $(EXECUTABLE)
+
+.PHONY: info
+info:
+	echo GIT_ROOT: '$(GIT_ROOT)'
+	echo PATH: '$(PATH)'
 
 .PHONY: test
 test: 
@@ -49,7 +55,7 @@ $(EXECUTABLE): test $(GOFILES) go.mod Makefile
 	go tool cover -html=.coverage.out -o $(abspath $@)
 
 .coverage.out: .coverage.out.tmp .uncover
-	./munge-coverage.sh
+	munge-coverage.sh
 	$(HOME)/go/bin/uncover -min 5.0 .coverage.out | $(DECOLOR) 
 
 .coverage.out.tmp: $(GOFILES)
