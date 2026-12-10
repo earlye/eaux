@@ -197,7 +197,9 @@ Rendering is deterministic: the same calls always produce the same text.
   `(NOT EXISTS (...)) IS NULL`. As a term of an `AND` or an `OR` they need
   none.
 - A column of a `CREATE TABLE` is written in the order name, type,
-  `NOT NULL`, `PRIMARY KEY`, `REFERENCES`.
+  `NOT NULL`, `PRIMARY KEY`, `REFERENCES`. Each call to `Column::references`
+  adds one `REFERENCES` clause, and the clauses are written in the order of
+  the calls.
 - `ORDER BY` writes `ASC` only when `.asc()` or `.order(Direction::Asc)`
   asked for it.
 - An `INSERT ... SELECT` with an `ON CONFLICT` gets `WHERE true` after the

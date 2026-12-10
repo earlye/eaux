@@ -2,8 +2,8 @@
 //! tests need no database.
 
 use eaux_sql_builder::{
-    Detached, Error, Ident, Query, Value, all_of, any_of, col, common, exists, ident, int_literal,
-    not, not_exists, null, param, text_literal, turso, val,
+    Column, ColumnType, Detached, Error, Ident, Query, References, Value, all_of, any_of, col,
+    common, exists, ident, int_literal, not, not_exists, null, param, text_literal, turso, val,
 };
 
 const T: Ident = Ident::from_static("t");
@@ -325,6 +325,21 @@ fn each_kind_of_statement_renders_in_its_documented_form() {
     assert_eq!(
         index.sql().as_str(),
         "CREATE INDEX \"t_a\" ON \"t\" (\"a\", \"b\")"
+    );
+
+    // Each `references` call adds a clause. The clauses keep the order of the calls, and they
+    // come after `NOT NULL` whatever the order of the calls.
+    let table = common::create_table(Detached, T)
+        .column(
+            Column::new(A, ColumnType::Integer)
+                .references(References::new(ident!("p"), ident!("id")))
+                .references(References::new(ident!("q"), ident!("id")).on_delete_cascade())
+                .not_null(),
+        )
+        .build();
+    assert_eq!(
+        table.sql().as_str(),
+        "CREATE TABLE \"t\" (\"a\" INTEGER NOT NULL REFERENCES \"p\" (\"id\") REFERENCES \"q\" (\"id\") ON DELETE CASCADE)"
     );
 
     let drop = common::drop_table(Detached, T).build();

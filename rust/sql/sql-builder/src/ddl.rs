@@ -42,14 +42,15 @@ impl References {
 /// One column of a `CREATE TABLE`.
 ///
 /// Its parts are rendered in a fixed order, whatever the order of the calls: name, type,
-/// `NOT NULL`, `PRIMARY KEY`, `REFERENCES`.
+/// `NOT NULL`, `PRIMARY KEY`, and then each `REFERENCES` clause in the order of the
+/// [`references`](Column::references) calls.
 #[derive(Debug, Clone)]
 pub struct Column {
     name: Ident,
     column_type: ColumnType,
     not_null: bool,
     primary_key: bool,
-    references: Option<References>,
+    references: Vec<References>,
 }
 
 impl Column {
@@ -59,7 +60,7 @@ impl Column {
             column_type,
             not_null: false,
             primary_key: false,
-            references: None,
+            references: Vec::new(),
         }
     }
 
@@ -80,8 +81,11 @@ impl Column {
     }
 
     /// `REFERENCES table (column)`
+    ///
+    /// Each call adds one clause, and the clauses are written in the order of the calls. A
+    /// column that has two clauses has two foreign keys, and turso enforces both.
     pub fn references(mut self, references: References) -> Self {
-        self.references = Some(references);
+        self.references.push(references);
         self
     }
 }
@@ -193,7 +197,7 @@ impl Render for CreateTableAst {
             if column.primary_key {
                 out.push(" PRIMARY KEY");
             }
-            if let Some(references) = &column.references {
+            for references in &column.references {
                 out.push(" REFERENCES ");
                 out.ident(&references.table);
                 out.push(" (");
