@@ -143,30 +143,30 @@ Section 12 lists the statements that are hardest for a typed builder.
 
 ## Tasks
 
-- [ ] Check that the name `eaux-sql-builder` is free on crates.io.
-- [ ] Create the crate, following `rust/ipc/app-agent`: its own
+- [x] Check that the name `eaux-sql-builder` is free on crates.io.
+- [x] Create the crate, following `rust/ipc/app-agent`: its own
       `Cargo.toml` (edition 2024, `rust-version = "1.89"`,
       `license = "MIT"`, version `0.0.1-alpha.1`, an explicit `include`
       list), its own `Cargo.lock`, `README.md`, `LICENSE.MIT` and
       `Makefile` with the same targets. eaux has no Cargo workspace.
-- [ ] Add two jobs for the crate to `.github/workflows/rust.yml`: the
+- [x] Add two jobs for the crate to `.github/workflows/rust.yml`: the
       matrix of ubuntu, macos and windows (fmt, clippy with
       `-D warnings`, test, doc, and `cargo package` on ubuntu), and the
       minimum-version check on 1.89. The workflow lists jobs per crate,
       so a new crate is not covered until its jobs are added.
-- [ ] Match the style of `app-agent`: consuming builder methods
+- [x] Match the style of `app-agent`: consuming builder methods
       (`fn x(mut self, ...) -> Self`), `impl Into<_>` parameters, a
       hand-written `#[non_exhaustive]` error enum with no `thiserror`,
       private modules with a flat `pub use`, and a short `//!` summary
       in `lib.rs` that points to the README.
-- [ ] Settle the open questions below, and record as an ADR under
+- [x] Settle the open questions below, and record as an ADR under
       `rust/sql/sql-builder/docs/adr/` each answer that is hard to
       reverse.
-- [ ] Build the DML: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, for the
+- [x] Build the DML: `SELECT`, `INSERT`, `UPDATE`, `DELETE`, for the
       common type and the turso type.
-- [ ] Build the DDL that event-sorcerer uses: `CREATE TABLE`,
+- [x] Build the DDL that event-sorcerer uses: `CREATE TABLE`,
       `CREATE INDEX`, `DROP TABLE`.
-- [ ] Write the acceptance tests.
+- [x] Write the acceptance tests.
 - [ ] Do not publish to crates.io without the user's approval. eaux's
       `rust/README.md` has the rules for publishing.
 
@@ -185,6 +185,8 @@ phase. event-sorcerer's projection tables have names that are chosen at
 run time (`projection.rs:219@d363bf9`), so (b) cannot cover them, and
 (b) can be added later as a layer over (a).
 
+Settled: adopted the recommendation (ADR 0001).
+
 <a name="q-runtime-shape"></a>
 **2. Statements whose shape is decided at run time.** Several statements
 add a `WHERE` term, a `LIMIT` or a trailing condition only when an
@@ -195,6 +197,9 @@ encode the order of clauses in the type, and make conditions ordinary
 values that can be combined at run time, with a helper for "add this
 term if the option is set".
 
+Settled: adopted the recommendation (ADR 0001): `and_opt`, `all_of`,
+`where_opt` and `limit_opt`.
+
 <a name="q-fragments"></a>
 **3. Sharing a fragment between statements.** The same subselect is used
 by a `SELECT` and by a `DELETE`, and the same recursive CTE goes in
@@ -202,6 +207,8 @@ front of both (`event_store.rs:1955@d363bf9`,
 `event_store.rs:1903@d363bf9`). *Recommendation:* expressions,
 subselects and CTEs are values that can be cloned into more than one
 statement, each carrying its own parameters.
+
+Settled: adopted the recommendation (ADR 0002).
 
 <a name="q-identifier-rules"></a>
 **4. The identifier type's rules.**
@@ -223,6 +230,11 @@ statement, each carrying its own parameters.
   This changes the text of statements that are written unquoted today.
   See question 9 for the one place where the text matters.
 
+Settled: adopted the recommendation (ADR 0003). One consequence needs
+action in phase 3: by default turso reads a quoted name that matches no
+column as a string, so a quoted layout probe prepares on an older
+layout. The host must call `set_dqs_dml(false)` on its connection.
+
 <a name="q-value-type"></a>
 **5. The value type for parameters.** The crate cannot use
 `turso_core::Value` and stay neutral between databases.
@@ -232,6 +244,8 @@ The host converts it to its driver's type. The conversion must move a
 blob and not copy it: event-sorcerer has a test that a bound blob keeps
 its allocation (`event_store.rs:2026@d363bf9`). A boolean is bound as
 integer 0 or 1 today (`event_store.rs:1682@d363bf9`).
+
+Settled: adopted the recommendation (ADR 0004).
 
 <a name="q-placeholders"></a>
 **6. Placeholders.** Today's statements use `?` in some places and
@@ -244,6 +258,8 @@ it twice. Two cases have a placeholder with no column to give it a
 type: `SELECT ?1` as the seed of a CTE (`event_store.rs:1905@d363bf9`)
 and `INSERT ... SELECT ?, id, ?` (`event_store.rs:1102@d363bf9`).
 
+Settled: adopted the recommendation (ADR 0002).
+
 <a name="q-inline-literals"></a>
 **7. Values written into the SQL text.** Some statements write an
 integer into the text instead of binding it. One does so on purpose
@@ -252,6 +268,9 @@ fixed literal, such as `type = 'table'` and `as_projection = 0`.
 *Recommendation:* the builder can render an integer literal and a text
 literal, with the text escaped by the builder. A value from a caller is
 a parameter unless the caller asks for a literal by name.
+
+Settled: adopted the recommendation (ADR 0002): `int_literal`,
+`text_literal` and `null`.
 
 <a name="q-scripts"></a>
 **8. Several statements run together.** event-sorcerer's init script is
@@ -266,6 +285,9 @@ with a list they would filter or replace entries. That is work for
 phase 3, but the list of statements must be something a test can
 inspect.
 
+Settled: adopted the recommendation (ADR 0007): a `Statement` holds no
+connection and exposes its text.
+
 <a name="q-text-identity"></a>
 **9. Statements whose exact text matters.** The pick of rows to evict is
 written so that it is "textually the one the conformance test measures"
@@ -277,6 +299,9 @@ acceptance test. Rendering is deterministic and documented, so that
 phase 3 can update the conformance crate's text to what the builder
 renders.
 
+Settled: adopted the recommendation (ADR 0007). The README documents the
+rules of rendering.
+
 <a name="q-rows"></a>
 **10. Reading rows.** 39 production statements read rows through a
 callback and get columns by position. One of them is a write: the
@@ -287,11 +312,15 @@ that returns rows offers a way to run it with a row callback, and the
 row type is the host's. Decoding a row into typed values from the
 select list is later work.
 
+Settled: adopted the recommendation (ADR 0005).
+
 <a name="q-prepare-only"></a>
 **11. Statements that are prepared and never run.** Five
 `SELECT ... LIMIT 0` probes exist so that `prepare` fails on a db with
 an older layout (`turso_db.rs:195@d363bf9`). `.prepare(conn)` alone
 covers them; the builder must not require a statement to be run.
+
+Settled: adopted the recommendation (ADR 0005).
 
 <a name="q-common-vs-turso"></a>
 **12. What is common and what is turso only.** *Recommendation,* from
@@ -303,6 +332,8 @@ postgres, so they are common. Check each against postgres when phase 2
 starts, because a wrong placement only shows when a second dialect
 exists.
 
+Settled: adopted the recommendation (ADR 0005).
+
 <a name="q-turso-dev-dependency"></a>
 **13. Running the tests against turso.** event-sorcerer depends on
 `turso_core` from a git fork with no pinned revision in its manifest
@@ -311,6 +342,9 @@ revision. *Recommendation:* this crate takes turso as a dev-dependency
 only, at the same fork, and never as a dependency. Check that
 `cargo package` accepts a git dev-dependency before relying on it, since
 eaux's CI runs `cargo package`.
+
+Settled: adopted the recommendation (ADR 0006). `cargo package` accepts
+the git dev-dependency.
 
 ## Out of scope
 
