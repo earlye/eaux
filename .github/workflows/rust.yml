@@ -77,6 +77,11 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: rust/sql/sql-builder
+      # The turso dev-dependency is a git checkout with a file path that is longer than
+      # the default limit on Windows, so cargo cannot check it out there without this.
+      - name: allow long paths
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
       - name: fmt
         run: cargo fmt --check
       - name: clippy
