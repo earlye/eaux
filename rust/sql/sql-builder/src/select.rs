@@ -287,7 +287,8 @@ impl<D, C> Select<D, C, Sourced> {
 }
 
 impl<D, C, S: CanUnion> Select<D, C, S> {
-    /// `UNION other`. Rows that are equal are returned once.
+    /// `UNION other`. Rows that are equal are returned once. Only the select itself is taken
+    /// from `other`; a `WITH` clause in front of `other` is not carried over.
     pub fn union<D2, S2: CanUnion>(
         mut self,
         other: Select<D2, Detached, S2>,
@@ -298,7 +299,8 @@ impl<D, C, S: CanUnion> Select<D, C, S> {
 }
 
 impl<D, C> Select<D, C, Combined> {
-    /// `UNION other`. Rows that are equal are returned once.
+    /// `UNION other`. Rows that are equal are returned once. Only the select itself is taken
+    /// from `other`; a `WITH` clause in front of `other` is not carried over.
     pub fn union<D2, S2: CanUnion>(mut self, other: Select<D2, Detached, S2>) -> Self {
         self.ast.unions.push(other.ast.first);
         self
