@@ -18,8 +18,8 @@ pub struct Conn {
 
 impl Conn {
     /// A fresh in-memory turso db. It is opened as event-sorcerer opens its group db, with
-    /// foreign keys on, and with one setting more: turso no longer reads a double-quoted name
-    /// as a string.
+    /// foreign keys on, and with one setting more: on this connection turso does not read a
+    /// double-quoted name as a string.
     pub fn open_in_memory() -> Conn {
         let db = turso_core::Database::open(
             Arc::new(turso_core::MemoryIO::new()),

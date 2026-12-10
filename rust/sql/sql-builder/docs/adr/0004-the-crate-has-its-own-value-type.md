@@ -27,7 +27,7 @@ driver's type, and can move the `String` or the `Vec<u8>` out of it.
 - A `Vec<u8>` that is passed to `val` keeps its allocation all the way to
   the driver. `tests/rendering.rs` checks the pointer.
 - `u64`, `usize`, `isize`, `i128` and `u128` have no conversion, because
-  they do not always fit in an `i64` on every platform. The caller converts
+  a value of one of those types may not fit in an `i64`. The caller converts
   and decides what to do when the value is too large.
 - A database type that is none of the five, such as a postgres array, will
   need a new variant. `Value` is not `#[non_exhaustive]` today, so that will

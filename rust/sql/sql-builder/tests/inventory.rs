@@ -6,19 +6,21 @@
 //! [`cases`] builds every production statement of event-sorcerer that is neither transaction
 //! control nor a `PRAGMA`. Each case names its entry in the statement list (`id`) and the place
 //! in event-sorcerer at commit d363bf9 where the statement is written (`cite`). A statement
-//! whose shape is decided at run time has one case for each shape, under the same `id`.
+//! whose shape is decided at run time has a case for each kind of shape, under the same `id`.
 //! [`INVENTORY`] is the list of the 106 ids, and the test fails unless the cases cover exactly
 //! that list.
 //!
-//! Each case also holds the text that the builder must render (`expected`). That text was read
-//! against the entry in the statement list: it has the same tables, columns, operators and
+//! Each case also holds the text that the builder must render (`expected`). That text matches
+//! the entry in the statement list: it has the same tables, columns, operators and
 //! clauses, and it binds the values that the original binds and writes the ones that the
 //! original writes into the text. It differs from the original in the ways that the README
 //! documents: every name is quoted, placeholders are numbered, and an alias has `AS`.
 //!
 //! The test creates event-sorcerer's schema with the 19 DDL cases, then checks every case: its
 //! text, the types of its parameters in the order of their placeholder numbers, that turso
-//! prepares it, and, unless the original is only prepared, that turso runs it.
+//! prepares it, and, unless the original is only prepared, that turso runs it. Where the builder
+//! numbers the parameters in another order than the original does, the case also lists the
+//! values of the parameters, and the test compares them.
 
 mod support;
 
@@ -233,10 +235,21 @@ struct Case {
     /// first. The builder numbers parameters in the order in which they first appear in the
     /// text. Where the original numbers them in another order, a comment on the case says so.
     binds: Vec<Ty>,
+    /// The values of the parameters in the same order, for a case whose order differs from the
+    /// original's. The types alone cannot show that two parameters of one type are in the
+    /// right places.
+    values: Option<Vec<Value>>,
     /// The text that the builder must render.
     expected: &'static str,
     how: How,
     built: Built,
+}
+
+impl Case {
+    /// Sets the values that the statement must carry, in the order of the placeholder numbers.
+    fn values(&mut self, values: impl Into<Vec<Value>>) {
+        self.values = Some(values.into());
+    }
 }
 
 #[derive(Default)]
@@ -253,16 +266,18 @@ impl Cases {
         binds: &[Ty],
         expected: &'static str,
         built: impl Into<Built>,
-    ) {
+    ) -> &mut Case {
         self.0.push(Case {
             id,
             cite,
             shape,
             binds: binds.to_vec(),
+            values: None,
             expected,
             how,
             built: built.into(),
         });
+        self.0.last_mut().expect("the case that was just added")
     }
 
     fn run(
@@ -284,8 +299,8 @@ impl Cases {
         binds: &[Ty],
         expected: &'static str,
         built: impl Into<Built>,
-    ) {
-        self.add(How::Run, id, cite, shape, binds, expected, built);
+    ) -> &mut Case {
+        self.add(How::Run, id, cite, shape, binds, expected, built)
     }
 
     fn schema(
@@ -430,6 +445,14 @@ const ROW_COLUMNS: [Ident; 9] = [
 ];
 const ROW_BINDS: [Ty; 9] = [Text, Int, Blob, Blob, IntOrNull, TextOrNull, Int, Int, Int];
 
+fn int_value(value: i64) -> Value {
+    Value::Integer(value)
+}
+
+fn text_value(value: &str) -> Value {
+    Value::Text(value.to_owned())
+}
+
 fn select<const N: usize>(columns: [impl Into<Expr>; N]) -> turso::Select<Detached, Projected> {
     turso::select(Detached, columns)
 }
@@ -519,7 +542,7 @@ fn after(
     head: turso::Select<Detached, Sourced>,
     topic: Option<&str>,
 ) -> turso::Select<Detached, Limited> {
-    let log_index = param(-1);
+    let log_index = param(5);
     head.where_(
         E.col(LOG_INDEX)
             .ge(&log_index)
@@ -629,7 +652,7 @@ fn e48(lower: Option<(i64, i64)>) -> Statement<Turso, Rows> {
     let upper_index = param(10);
     let before = col(LOG_INDEX)
         .lt(&upper_index)
-        .or(col(LOG_INDEX).eq(&upper_index).and(col(PART).lt(val(0))));
+        .or(col(LOG_INDEX).eq(&upper_index).and(col(PART).lt(val(2))));
     let after = lower.map(|(index, part)| {
         let index = param(index);
         col(LOG_INDEX)
@@ -650,13 +673,21 @@ fn e48(lower: Option<(i64, i64)>) -> Statement<Turso, Rows> {
         .build()
 }
 
-fn p10(tombstones: bool, after: Option<&str>) -> Statement<Turso, Rows> {
+/// `RowClasses` (`projection.rs:501@d363bf9`): which rows a recalculation of the TTL reads.
+#[derive(Clone, Copy)]
+enum RowClasses {
+    All,
+    Live,
+    Tombstones,
+}
+
+fn p10(classes: RowClasses, after: Option<&str>) -> Statement<Turso, Rows> {
     let table = projection_table();
     let index = param(10);
-    let state = if tombstones {
-        not(col(DELETED_BY).is_null())
-    } else {
-        col(DELETED_BY).is_null()
+    let class = match classes {
+        RowClasses::All => None,
+        RowClasses::Live => Some(col(DELETED_BY).is_null()),
+        RowClasses::Tombstones => Some(not(col(DELETED_BY).is_null())),
     };
     select([ID, UPSERTED_AT, DELETED_BY])
         .from(table)
@@ -666,7 +697,7 @@ fn p10(tombstones: bool, after: Option<&str>) -> Statement<Turso, Rows> {
                 .or(col(UPSERTED_LOG_INDEX)
                     .eq(&index)
                     .and(col(UPSERTED_PART).lt(val(0))))
-                .and(state)
+                .and_opt(class)
                 .and_opt(after.map(|after| col(ID).gt(val(after)))),
         )
         .order_by([ID])
@@ -1359,11 +1390,12 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
     );
     // The original numbers the limit `?3` and the topic `?4`, and writes the topic first. The
     // builder numbers by first appearance, so with a topic the topic is `?3` and the limit `?4`.
-    for (shape, topic, binds, expected_e16, expected_e17) in [
+    for (shape, topic, binds, values, expected_e16, expected_e17) in [
         (
             "any topic",
             None,
             &[Int, Int, Int][..],
+            vec![int_value(5), int_value(-1), int_value(100)],
             r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part" LIMIT ?3"#,
             r#"SELECT count(*) FROM (SELECT 1 FROM "es_events" AS "e" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part" LIMIT ?3)"#,
         ),
@@ -1371,31 +1403,41 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             "one topic",
             Some("topic"),
             &[Int, Int, Text, Int][..],
+            vec![
+                int_value(5),
+                int_value(-1),
+                text_value("topic"),
+                int_value(100),
+            ],
             r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL AND "e"."topic" = ?3 ORDER BY "e"."log_index", "e"."part" LIMIT ?4"#,
             r#"SELECT count(*) FROM (SELECT 1 FROM "es_events" AS "e" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL AND "e"."topic" = ?3 ORDER BY "e"."log_index", "e"."part" LIMIT ?4)"#,
         ),
     ] {
-        cases.shape(
-            "E16",
-            "event_store.rs:945",
-            shape,
-            binds,
-            expected_e16,
-            after(select_events(), topic).build(),
-        );
-        cases.shape(
-            "E17",
-            "event_store.rs:964",
-            shape,
-            binds,
-            expected_e17,
-            select([count_all()])
-                .from(after(
-                    select([int_literal(1)]).from(ES_EVENTS.alias(E)),
-                    topic,
-                ))
-                .build(),
-        );
+        cases
+            .shape(
+                "E16",
+                "event_store.rs:945",
+                shape,
+                binds,
+                expected_e16,
+                after(select_events(), topic).build(),
+            )
+            .values(values.clone());
+        cases
+            .shape(
+                "E17",
+                "event_store.rs:964",
+                shape,
+                binds,
+                expected_e17,
+                select([count_all()])
+                    .from(after(
+                        select([int_literal(1)]).from(ES_EVENTS.alias(E)),
+                        topic,
+                    ))
+                    .build(),
+            )
+            .values(values);
     }
     cases.run(
         "E18",
@@ -1785,7 +1827,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
     );
     // The original numbers the limit `?4` and the two values of the lower bound `?5` and `?6`.
     // The builder numbers by first appearance, so the limit gets the last number. Every bind
-    // after the topic is an integer, so the list of types reads the same in both orders.
+    // after the topic is an integer, so the types alone cannot tell the two orders apart.
     cases.shape(
         "E48",
         "event_store.rs:1816",
@@ -1793,15 +1835,17 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         &[Text, Int, Int, Int],
         r#"SELECT "id", "log_index", "part", "headers", "ingested_at" FROM "es_events" WHERE "topic" = ?1 AND "deleted_by" IS NULL AND ("log_index" < ?2 OR ("log_index" = ?2 AND "part" < ?3)) ORDER BY "log_index", "part" LIMIT ?4"#,
         e48(None),
-    );
+    )
+    .values([text_value("topic"), int_value(10), int_value(2), int_value(100)]);
     cases.shape(
         "E48",
         "event_store.rs:1816",
         "lower bound",
         &[Text, Int, Int, Int, Int, Int],
         r#"SELECT "id", "log_index", "part", "headers", "ingested_at" FROM "es_events" WHERE "topic" = ?1 AND "deleted_by" IS NULL AND ("log_index" < ?2 OR ("log_index" = ?2 AND "part" < ?3)) AND ("log_index" > ?4 OR ("log_index" = ?4 AND "part" > ?5)) ORDER BY "log_index", "part" LIMIT ?6"#,
-        e48(Some((1, 0))),
-    );
+        e48(Some((4, 5))),
+    )
+    .values([text_value("topic"), int_value(10), int_value(2), int_value(4), int_value(5), int_value(100)]);
     cases.run(
         "E49",
         "event_store.rs:1852",
@@ -1987,24 +2031,47 @@ fn projection(cases: &mut Cases) {
         );
     }
     // The original numbers the limit `?1`, although it comes last in the text, and the id `?4`.
-    // The builder numbers by first appearance: the two position values, then the id if there
-    // is one, then the limit.
+    // The original numbers the limit `?1`. The builder numbers by first appearance: the two
+    // position values, then the id if there is one, then the limit.
+    //
+    // With all rows and no id the `OR` is the whole condition, so the builder writes it without
+    // the outer parentheses that the original has.
+    cases.shape(
+        "P10",
+        "projection.rs:533",
+        "all rows",
+        &[Int, Int, Int],
+        r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE "upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2) ORDER BY "id" LIMIT ?3"#,
+        p10(RowClasses::All, None),
+    )
+    .values([int_value(10), int_value(0), int_value(100)]);
+    cases.shape(
+        "P10",
+        "projection.rs:533",
+        "all rows, after an id",
+        &[Int, Int, Text, Int],
+        r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE ("upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2)) AND "id" > ?3 ORDER BY "id" LIMIT ?4"#,
+        p10(RowClasses::All, Some("id")),
+    )
+    .values([int_value(10), int_value(0), text_value("id"), int_value(100)]);
     cases.shape(
         "P10",
         "projection.rs:533",
         "live rows",
         &[Int, Int, Int],
         r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE ("upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2)) AND "deleted_by" IS NULL ORDER BY "id" LIMIT ?3"#,
-        p10(false, None),
-    );
+        p10(RowClasses::Live, None),
+    )
+    .values([int_value(10), int_value(0), int_value(100)]);
     cases.shape(
         "P10",
         "projection.rs:533",
         "tombstones, after an id",
         &[Int, Int, Text, Int],
         r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE ("upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2)) AND NOT ("deleted_by" IS NULL) AND "id" > ?3 ORDER BY "id" LIMIT ?4"#,
-        p10(true, Some("id")),
-    );
+        p10(RowClasses::Tombstones, Some("id")),
+    )
+    .values([int_value(10), int_value(0), text_value("id"), int_value(100)]);
     cases.run(
         "P11",
         "projection.rs:573",
@@ -2034,7 +2101,8 @@ fn projection(cases: &mut Cases) {
         &[Int],
         r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" ORDER BY "id" LIMIT ?1"#,
         p13(None, false),
-    );
+    )
+    .values([int_value(100)]);
     cases.shape(
         "P13",
         "projection.rs:685",
@@ -2042,7 +2110,8 @@ fn projection(cases: &mut Cases) {
         &[Text, Int],
         r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "id" > ?1 ORDER BY "id" LIMIT ?2"#,
         p13(Some("id"), false),
-    );
+    )
+    .values([text_value("id"), int_value(100)]);
     cases.shape(
         "P13",
         "projection.rs:685",
@@ -2050,7 +2119,8 @@ fn projection(cases: &mut Cases) {
         &[Int],
         r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "deleted_by" IS NULL ORDER BY "id" LIMIT ?1"#,
         p13(None, true),
-    );
+    )
+    .values([int_value(100)]);
     cases.shape(
         "P13",
         "projection.rs:685",
@@ -2058,7 +2128,8 @@ fn projection(cases: &mut Cases) {
         &[Text, Int],
         r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "id" > ?1 AND "deleted_by" IS NULL ORDER BY "id" LIMIT ?2"#,
         p13(Some("id"), true),
-    );
+    )
+    .values([text_value("id"), int_value(100)]);
     cases.run(
         "P14",
         "projection.rs:706",
@@ -2185,6 +2256,12 @@ fn every_statement_renders_its_expected_text_and_prepares_on_turso_with_its_bind
             "{label}: the binds are {:?} in the builder's order, the statement carries {params:?}\n{sql}",
             case.binds,
         );
+        if let Some(values) = &case.values {
+            assert_eq!(
+                params, values,
+                "{label}: the values of the parameters\n{sql}"
+            );
+        }
 
         let run = case.how != How::PrepareOnly;
         let outcome = match case.built {

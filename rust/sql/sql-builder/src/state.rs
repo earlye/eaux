@@ -1,4 +1,4 @@
-//! Marker types for the last type parameter of a builder. They record which clauses a statement
+//! Marker types for the state parameter of a builder. They record which clauses a statement
 //! already has, and through that which methods the builder offers next.
 //!
 //! A caller seldom names these types. They show up in the signature of a function that returns

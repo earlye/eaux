@@ -24,7 +24,7 @@ fn strength(node: &Node) -> u8 {
     match node {
         Node::Or(_) => OR,
         Node::And(_) => AND,
-        Node::Not(_) => NOT,
+        Node::Not(_) | Node::Exists { negated: true, .. } => NOT,
         Node::IsNull(_) | Node::In { .. } => COMPARISON,
         Node::Binary { op, .. } => match op {
             BinaryOp::Plus | BinaryOp::Minus => ADDITIVE,

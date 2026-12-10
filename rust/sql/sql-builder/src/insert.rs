@@ -109,9 +109,11 @@ impl<D, C, const N: usize> InsertColumns<D, C, N> {
     /// Inserts the rows that `query` returns. The compiler does not check that the query
     /// returns `N` columns; the database does, when it prepares the statement.
     ///
-    /// If the statement also gets an `ON CONFLICT`, and the query ends in its `FROM` clause
-    /// (it has no `WHERE`, no `ORDER BY` and no `LIMIT`), the builder writes `WHERE true` after
-    /// the query. Without it a parser reads the `ON` as the start of a join condition.
+    /// If the statement also gets an `ON CONFLICT`, the builder writes `WHERE true` after the
+    /// query when the query ends in its `FROM` clause, that is, when its last `SELECT` has a
+    /// `FROM` and no `WHERE`, and the query has no `ORDER BY` and no `LIMIT`. Without it
+    /// SQLite's parser reads the `ON` as the start of a join condition and refuses the
+    /// statement.
     pub fn select(self, query: impl Into<Query>) -> Insert<D, C, Sourced> {
         self.source(InsertSource::Query(Box::new(query.into().0)))
     }

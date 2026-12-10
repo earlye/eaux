@@ -191,7 +191,11 @@ Rendering is deterministic: the same calls always produce the same text.
 - A table alias is written with `AS`.
 - `AND` and `OR` chains are flat. An `OR` inside an `AND`, and an `AND`
   inside an `OR`, are put in parentheses. `not(x)` is always `NOT (x)`.
-  Other operands get parentheses only when they need them.
+  Other operands get parentheses only when they need them. `NOT (x)` and
+  `NOT EXISTS (...)` need them as an operand of a comparison, of `+` or `-`,
+  of `IS NULL` and of `IN`, because `NOT` binds more weakly than those:
+  `(NOT EXISTS (...)) IS NULL`. As a term of an `AND` or an `OR` they need
+  none.
 - A column of a `CREATE TABLE` is written in the order name, type,
   `NOT NULL`, `PRIMARY KEY`, `REFERENCES`.
 - `ORDER BY` writes `ASC` only when `.asc()` or `.order(Direction::Asc)`
@@ -204,9 +208,10 @@ Rendering is deterministic: the same calls always produce the same text.
   Without it SQLite's parser reads the `ON` as the start of a join condition
   and refuses the statement. SQLite's documentation asks for the `WHERE`.
 
-`tests/rendering.rs` pins these rules, `tests/insert_select.rs` pins the
-last one, and `tests/inventory.rs` pins the whole text of every statement
-that it builds.
+`tests/rendering.rs` pins these rules, `tests/precedence.rs` runs the
+conditions with parentheses on turso and checks their results,
+`tests/insert_select.rs` pins the last rule, and `tests/inventory.rs` pins
+the whole text of every statement that it builds.
 
 ### turso reads an unknown quoted name as a string
 
@@ -308,12 +313,14 @@ turso from a git revision. turso is a dev-dependency only.
 
 `tests/inventory.rs` is the acceptance test. It builds every production
 statement of event-sorcerer that the builder is meant to express (106 of
-them, and each shape of the ones whose shape is decided at run time), and
-creates event-sorcerer's schema with the builder. For each statement it
-compares the rendered text with the expected text, compares the types of the
-parameters, in the order of their placeholder numbers, with what the
-original binds, prepares the statement on an in-memory turso db, and runs
-it.
+them, and each kind of shape of the ones whose shape is decided at run
+time), and creates event-sorcerer's schema with the builder. For each
+statement it compares the rendered text with the expected text, compares the
+types of the parameters, in the order of their placeholder numbers, with
+what the original binds, prepares the statement on an in-memory turso db,
+and runs it unless the original is only prepared. Where the builder numbers
+the parameters in another order than the original does, it also compares
+the values of the parameters.
 
 ## Decisions
 

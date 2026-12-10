@@ -2,8 +2,8 @@
 //! tests need no database.
 
 use eaux_sql_builder::{
-    Detached, Error, Ident, Value, all_of, any_of, col, common, exists, ident, int_literal, not,
-    null, param, text_literal, turso, val,
+    Detached, Error, Ident, Query, Value, all_of, any_of, col, common, exists, ident, int_literal,
+    not, not_exists, null, param, text_literal, turso, val,
 };
 
 const T: Ident = Ident::from_static("t");
@@ -111,6 +111,94 @@ fn parentheses_follow_the_structure_of_the_expression() {
     assert_eq!(
         where_sql(exists(common::select(Detached, [int_literal(1)]).from(T))),
         "EXISTS (SELECT 1 FROM \"t\")"
+    );
+}
+
+fn one_from_t() -> Query {
+    common::select(Detached, [int_literal(1)]).from(T).into()
+}
+
+/// `NOT` binds more weakly than `IS NULL`, a comparison and `+`. Without the parentheses a
+/// database reads `NOT EXISTS (...) IS NULL` as `NOT (EXISTS (...) IS NULL)`.
+#[test]
+fn a_negated_exists_is_put_in_parentheses_as_an_operand() {
+    assert_eq!(
+        where_sql(not_exists(one_from_t()).is_null()),
+        "(NOT EXISTS (SELECT 1 FROM \"t\")) IS NULL"
+    );
+    assert_eq!(
+        where_sql(col(A).eq(not_exists(one_from_t()))),
+        "\"a\" = (NOT EXISTS (SELECT 1 FROM \"t\"))"
+    );
+    assert_eq!(
+        where_sql(not_exists(one_from_t()).eq(col(A))),
+        "(NOT EXISTS (SELECT 1 FROM \"t\")) = \"a\""
+    );
+    assert_eq!(
+        where_sql(not_exists(one_from_t()).plus(int_literal(1)).gt(col(A))),
+        "(NOT EXISTS (SELECT 1 FROM \"t\")) + 1 > \"a\""
+    );
+    assert_eq!(
+        where_sql(col(A).in_(one_from_t()).and(not_exists(one_from_t()))),
+        "\"a\" IN (SELECT 1 FROM \"t\") AND NOT EXISTS (SELECT 1 FROM \"t\")"
+    );
+    assert_eq!(
+        where_sql(col(A).is_null().or(not_exists(one_from_t()))),
+        "\"a\" IS NULL OR NOT EXISTS (SELECT 1 FROM \"t\")"
+    );
+    assert_eq!(
+        where_sql(exists(one_from_t()).is_null()),
+        "EXISTS (SELECT 1 FROM \"t\") IS NULL"
+    );
+}
+
+#[test]
+fn not_is_put_in_parentheses_as_an_operand() {
+    let b = || col(B).eq(int_literal(2));
+    assert_eq!(where_sql(col(A).eq(not(b()))), "\"a\" = (NOT (\"b\" = 2))");
+    assert_eq!(where_sql(not(b()).eq(col(A))), "(NOT (\"b\" = 2)) = \"a\"");
+    assert_eq!(
+        where_sql(col(A).plus(not(b())).gt(int_literal(0))),
+        "\"a\" + (NOT (\"b\" = 2)) > 0"
+    );
+    assert_eq!(where_sql(not(b()).is_null()), "(NOT (\"b\" = 2)) IS NULL");
+    assert_eq!(where_sql(not(not(b()))), "NOT (NOT (\"b\" = 2))");
+}
+
+#[test]
+fn is_null_and_in_are_put_in_parentheses_as_operands() {
+    assert_eq!(
+        where_sql(col(A).eq(col(B).is_null())),
+        "\"a\" = (\"b\" IS NULL)"
+    );
+    assert_eq!(
+        where_sql(col(B).is_null().eq(col(A))),
+        "(\"b\" IS NULL) = \"a\""
+    );
+    assert_eq!(
+        where_sql(col(A).plus(col(B).is_null()).gt(int_literal(0))),
+        "\"a\" + (\"b\" IS NULL) > 0"
+    );
+    assert_eq!(
+        where_sql(col(B).is_null().is_null()),
+        "(\"b\" IS NULL) IS NULL"
+    );
+    assert_eq!(where_sql(not(col(B).is_null())), "NOT (\"b\" IS NULL)");
+    assert_eq!(
+        where_sql(col(A).lt(col(B)).is_null()),
+        "(\"a\" < \"b\") IS NULL"
+    );
+    assert_eq!(
+        where_sql(col(A).in_(one_from_t()).is_null()),
+        "(\"a\" IN (SELECT 1 FROM \"t\")) IS NULL"
+    );
+    assert_eq!(
+        where_sql(col(B).eq(col(A).in_(one_from_t()))),
+        "\"b\" = (\"a\" IN (SELECT 1 FROM \"t\"))"
+    );
+    assert_eq!(
+        where_sql(not(col(A).in_(one_from_t()))),
+        "NOT (\"a\" IN (SELECT 1 FROM \"t\"))"
     );
 }
 

@@ -182,7 +182,8 @@ pub(crate) const fn non_empty<const N: usize>() {
     assert!(N > 0, "the list must not be empty");
 }
 
-/// The methods that end a builder whose last type parameter is its state.
+/// The methods that end a builder whose third type parameter is its state; any extra
+/// identifiers name type parameters that come after the state.
 macro_rules! terminals {
     ($builder:ident $(, $extra:ident)*) => {
         impl<D: $crate::Dialect, C, S: $crate::state::Complete $(, $extra)*> $builder<D, C, S $(, $extra)*> {
