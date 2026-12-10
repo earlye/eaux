@@ -60,6 +60,54 @@ mod sealed {
 
 /// What an entry point takes as its connection: a reference to a [`Connection`] whose dialect
 /// accepts the statements of dialect `D`, or [`Detached`].
+///
+/// A connection whose dialect is [`Common`](crate::Common) starts the common builders:
+///
+/// ```
+/// # use std::num::NonZeroUsize;
+/// # use eaux_sql_builder::{Common, Connection, Prepared, Sql, Value};
+/// # struct Conn;
+/// # struct Stmt;
+/// # impl Connection for Conn {
+/// #     type Dialect = Common;
+/// #     type Error = ();
+/// #     type Prepared<'c> = Stmt;
+/// #     fn prepare(&self, _: &Sql) -> Result<Stmt, ()> { Ok(Stmt) }
+/// # }
+/// # impl Prepared for Stmt {
+/// #     type Error = ();
+/// #     type Row = ();
+/// #     fn bind(&mut self, _: NonZeroUsize, _: Value) -> Result<(), ()> { Ok(()) }
+/// #     fn run(&mut self) -> Result<(), ()> { Ok(()) }
+/// #     fn run_with_rows(&mut self, _: impl FnMut(&()) -> Result<(), ()>) -> Result<(), ()> { Ok(()) }
+/// # }
+/// let conn = Conn; // a connection with `Dialect = Common`
+/// let start = eaux_sql_builder::common::delete(&conn);
+/// ```
+///
+/// It cannot start the turso builders:
+///
+/// ```compile_fail
+/// # use std::num::NonZeroUsize;
+/// # use eaux_sql_builder::{Common, Connection, Prepared, Sql, Value};
+/// # struct Conn;
+/// # struct Stmt;
+/// # impl Connection for Conn {
+/// #     type Dialect = Common;
+/// #     type Error = ();
+/// #     type Prepared<'c> = Stmt;
+/// #     fn prepare(&self, _: &Sql) -> Result<Stmt, ()> { Ok(Stmt) }
+/// # }
+/// # impl Prepared for Stmt {
+/// #     type Error = ();
+/// #     type Row = ();
+/// #     fn bind(&mut self, _: NonZeroUsize, _: Value) -> Result<(), ()> { Ok(()) }
+/// #     fn run(&mut self) -> Result<(), ()> { Ok(()) }
+/// #     fn run_with_rows(&mut self, _: impl FnMut(&()) -> Result<(), ()>) -> Result<(), ()> { Ok(()) }
+/// # }
+/// let conn = Conn; // a connection with `Dialect = Common`
+/// let start = eaux_sql_builder::turso::delete(&conn);
+/// ```
 pub trait Slot<D: Dialect>: sealed::Sealed {}
 
 impl sealed::Sealed for Detached {}

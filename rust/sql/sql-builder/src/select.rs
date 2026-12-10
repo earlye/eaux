@@ -185,6 +185,23 @@ impl<D, C> With<D, C> {
 
 /// A `SELECT`. The state `S` records the clauses that it has so far; see
 /// [`state::select`](crate::state::select).
+///
+/// ```
+/// use eaux_sql_builder::{Detached, col, common, ident};
+/// let select = common::select(Detached, [ident!("a")])
+///     .from(ident!("t"))
+///     .where_(col(ident!("a")).is_null());
+/// ```
+///
+/// A second `WHERE` does not compile:
+///
+/// ```compile_fail
+/// use eaux_sql_builder::{Detached, col, common, ident};
+/// let select = common::select(Detached, [ident!("a")])
+///     .from(ident!("t"))
+///     .where_(col(ident!("a")).is_null())
+///     .where_(col(ident!("a")).is_null());
+/// ```
 #[derive(Debug, Clone)]
 pub struct Select<D, C, S> {
     conn: C,

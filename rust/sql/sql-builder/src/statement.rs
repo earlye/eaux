@@ -11,6 +11,11 @@ use crate::value::Value;
 /// The text of one statement, as a builder rendered it.
 ///
 /// Only this crate can make an `Sql`. The text is one statement, and never transaction control.
+/// No function of the crate turns a string into an `Sql`, so this does not compile:
+///
+/// ```compile_fail
+/// let sql = eaux_sql_builder::Sql("COMMIT".to_owned());
+/// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sql(String);
 

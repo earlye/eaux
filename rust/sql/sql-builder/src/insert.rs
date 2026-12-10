@@ -44,6 +44,18 @@ impl<D, C> InsertStart<D, C> {
 
 impl<C> InsertStart<Turso, C> {
     /// Makes the statement an `INSERT OR REPLACE`, which only turso has.
+    ///
+    /// ```
+    /// use eaux_sql_builder::{Detached, ident, turso};
+    /// let start = turso::insert_into(Detached, ident!("t")).or_replace();
+    /// ```
+    ///
+    /// The common builder does not have the method:
+    ///
+    /// ```compile_fail
+    /// use eaux_sql_builder::{Detached, common, ident};
+    /// let start = common::insert_into(Detached, ident!("t")).or_replace();
+    /// ```
     pub fn or_replace(mut self) -> Self {
         self.or_replace = true;
         self
@@ -51,6 +63,22 @@ impl<C> InsertStart<Turso, C> {
 }
 
 /// An `INSERT` that has its `N` columns and waits for its rows.
+///
+/// ```
+/// use eaux_sql_builder::{Detached, common, ident, val};
+/// let insert = common::insert_into(Detached, ident!("t"))
+///     .columns([ident!("a"), ident!("b")])
+///     .values([val(1), val(2)]);
+/// ```
+///
+/// Two columns and one value do not compile:
+///
+/// ```compile_fail
+/// use eaux_sql_builder::{Detached, common, ident, val};
+/// let insert = common::insert_into(Detached, ident!("t"))
+///     .columns([ident!("a"), ident!("b")])
+///     .values([val(1)]);
+/// ```
 #[derive(Debug, Clone)]
 pub struct InsertColumns<D, C, const N: usize> {
     start: InsertStart<D, C>,

@@ -8,6 +8,19 @@ use crate::state::write::{CanReturn, Filtered, Returning, Unfiltered};
 use crate::statement::{non_empty, terminals};
 
 /// A `DELETE` that waits for its table.
+///
+/// It is not a statement yet, so it has no `build`, `prepare` or `execute`:
+///
+/// ```
+/// use eaux_sql_builder::{Detached, common, ident};
+/// let statement = common::delete(Detached).from(ident!("t")).build();
+/// assert_eq!(statement.sql().as_str(), "DELETE FROM \"t\"");
+/// ```
+///
+/// ```compile_fail
+/// use eaux_sql_builder::{Detached, common};
+/// let statement = common::delete(Detached).build();
+/// ```
 #[derive(Debug, Clone)]
 pub struct DeleteStart<D, C> {
     conn: C,
