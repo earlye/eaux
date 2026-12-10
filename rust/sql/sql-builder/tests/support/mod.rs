@@ -17,7 +17,9 @@ pub struct Conn {
 }
 
 impl Conn {
-    /// A fresh in-memory turso db, opened as event-sorcerer opens its group db.
+    /// A fresh in-memory turso db. It is opened as event-sorcerer opens its group db, with
+    /// foreign keys on, and with one setting more: turso no longer reads a double-quoted name
+    /// as a string.
     pub fn open_in_memory() -> Conn {
         let db = turso_core::Database::open(
             Arc::new(turso_core::MemoryIO::new()),
@@ -102,8 +104,7 @@ impl eaux_sql_builder::Prepared for Prepared<'_> {
     }
 }
 
-/// The host's side of the two layers: an extension trait on the host's own connection type.
-/// Each method passes the connection to the entry point of the crate, so the builder has the
+/// The host's extension trait on its own connection type. Each method passes the connection to the entry point of the crate, so the builder has the
 /// connection when `execute` is called.
 pub trait SqlExt: Connection<Dialect = Turso> + Sized {
     fn select<const N: usize>(

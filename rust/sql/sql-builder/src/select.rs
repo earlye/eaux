@@ -6,7 +6,8 @@ use crate::expr::{Expr, OrderTerm};
 use crate::ident::Ident;
 use crate::render::{Render, Renderer};
 use crate::state::select::{
-    CanLimit, CanOrder, CanUnion, Combined, Filtered, Limited, Ordered, Projected, Sourced,
+    CanLimit, CanOrder, CanUnion, Combined, Filtered, HasWith, Limited, NoWith, Ordered, Projected,
+    Sourced,
 };
 use crate::statement::{non_empty, terminals};
 
@@ -64,8 +65,8 @@ impl From<Query> for Source {
     }
 }
 
-impl<D, S> From<Select<D, Detached, S>> for Source {
-    fn from(select: Select<D, Detached, S>) -> Self {
+impl<D, S, W> From<Select<D, Detached, S, W>> for Source {
+    fn from(select: Select<D, Detached, S, W>) -> Self {
         Query::from(select).into()
     }
 }
@@ -101,8 +102,33 @@ pub(crate) struct QueryAst {
 }
 
 impl QueryAst {
+    fn new<const N: usize>(with: Option<WithAst>, columns: [impl Into<Expr>; N]) -> Self {
+        QueryAst {
+            with,
+            first: Core {
+                columns: columns.into_iter().map(Into::into).collect(),
+                from: None,
+                joins: Vec::new(),
+                filter: None,
+            },
+            unions: Vec::new(),
+            order_by: Vec::new(),
+            limit: None,
+        }
+    }
+
     fn last_core(&mut self) -> &mut Core {
         self.unions.last_mut().unwrap_or(&mut self.first)
+    }
+
+    /// Whether the text of the query ends in a `FROM` clause: its last select has a `FROM` and
+    /// no `WHERE`, and the query has no `ORDER BY` and no `LIMIT`.
+    pub(crate) fn ends_in_from(&self) -> bool {
+        let last = self.unions.last().unwrap_or(&self.first);
+        last.from.is_some()
+            && last.filter.is_none()
+            && self.order_by.is_empty()
+            && self.limit.is_none()
     }
 }
 
@@ -115,8 +141,8 @@ impl QueryAst {
 #[derive(Debug, Clone)]
 pub struct Query(pub(crate) QueryAst);
 
-impl<D, S> From<Select<D, Detached, S>> for Query {
-    fn from(select: Select<D, Detached, S>) -> Self {
+impl<D, S, W> From<Select<D, Detached, S, W>> for Query {
+    fn from(select: Select<D, Detached, S, W>) -> Self {
         Query(select.ast)
     }
 }
@@ -170,11 +196,18 @@ impl<D, C> With<D, C> {
         self
     }
 
-    /// `WITH ... SELECT columns`
-    pub fn select<const N: usize>(self, columns: [impl Into<Expr>; N]) -> Select<D, C, Projected> {
-        let mut select = Select::new(self.conn, columns);
-        select.ast.with = Some(self.ast);
-        select
+    /// `WITH ... SELECT columns`. The type of the select records that it has a `WITH` clause,
+    /// so it cannot be the right-hand side of a [`union`](Select::union).
+    pub fn select<const N: usize>(
+        self,
+        columns: [impl Into<Expr>; N],
+    ) -> Select<D, C, Projected, HasWith> {
+        const { non_empty::<N>() };
+        Select {
+            conn: self.conn,
+            ast: QueryAst::new(Some(self.ast), columns),
+            marker: PhantomData,
+        }
     }
 
     /// `WITH ... DELETE`
@@ -202,15 +235,21 @@ impl<D, C> With<D, C> {
 ///     .where_(col(ident!("a")).is_null())
 ///     .where_(col(ident!("a")).is_null());
 /// ```
+///
+/// The last type parameter, `W`, records whether the select has a `WITH` clause in front:
+/// [`NoWith`] for a select from the `select` entry point, and [`HasWith`] for one from
+/// [`With::select`].
 #[derive(Debug, Clone)]
-pub struct Select<D, C, S> {
+pub struct Select<D, C, S, W = NoWith> {
     conn: C,
     ast: QueryAst,
-    marker: PhantomData<fn() -> (D, S)>,
+    marker: Marker<D, S, W>,
 }
 
-impl<D, C, S> Select<D, C, S> {
-    fn state<T>(self) -> Select<D, C, T> {
+type Marker<D, S, W> = PhantomData<fn() -> (D, S, W)>;
+
+impl<D, C, S, W> Select<D, C, S, W> {
+    fn state<T>(self) -> Select<D, C, T, W> {
         Select {
             conn: self.conn,
             ast: self.ast,
@@ -224,22 +263,13 @@ impl<D, C> Select<D, C, Projected> {
         const { non_empty::<N>() };
         Select {
             conn,
-            ast: QueryAst {
-                with: None,
-                first: Core {
-                    columns: columns.into_iter().map(Into::into).collect(),
-                    from: None,
-                    joins: Vec::new(),
-                    filter: None,
-                },
-                unions: Vec::new(),
-                order_by: Vec::new(),
-                limit: None,
-            },
+            ast: QueryAst::new(None, columns),
             marker: PhantomData,
         }
     }
+}
 
+impl<D, C, W> Select<D, C, Projected, W> {
     /// Adds one more entry to the select list, for a list whose length is known only at run
     /// time.
     pub fn column(mut self, column: impl Into<Expr>) -> Self {
@@ -248,13 +278,13 @@ impl<D, C> Select<D, C, Projected> {
     }
 
     /// `FROM source`
-    pub fn from(mut self, source: impl Into<Source>) -> Select<D, C, Sourced> {
+    pub fn from(mut self, source: impl Into<Source>) -> Select<D, C, Sourced, W> {
         self.ast.last_core().from = Some(source.into());
         self.state()
     }
 }
 
-impl<D, C> Select<D, C, Sourced> {
+impl<D, C, W> Select<D, C, Sourced, W> {
     fn add_join(mut self, left: bool, table: impl Into<Table>, on: impl Into<Expr>) -> Self {
         self.ast.last_core().joins.push(Join {
             left,
@@ -275,65 +305,94 @@ impl<D, C> Select<D, C, Sourced> {
     }
 
     /// `WHERE condition`
-    pub fn where_(self, condition: impl Into<Expr>) -> Select<D, C, Filtered> {
+    pub fn where_(self, condition: impl Into<Expr>) -> Select<D, C, Filtered, W> {
         self.where_opt(Some(condition))
     }
 
     /// `WHERE condition` if `condition` is set, and no `WHERE` clause if it is not.
-    pub fn where_opt(mut self, condition: Option<impl Into<Expr>>) -> Select<D, C, Filtered> {
+    pub fn where_opt(mut self, condition: Option<impl Into<Expr>>) -> Select<D, C, Filtered, W> {
         self.ast.last_core().filter = condition.map(Into::into);
         self.state()
     }
 }
 
-impl<D, C, S: CanUnion> Select<D, C, S> {
-    /// `UNION other`. Rows that are equal are returned once. Only the select itself is taken
-    /// from `other`; a `WITH` clause in front of `other` is not carried over.
+impl<D, C, S: CanUnion, W> Select<D, C, S, W> {
+    /// `UNION other`. Rows that are equal are returned once.
+    ///
+    /// A `WITH` clause belongs in front of the whole union, so it goes on the left-hand side:
+    ///
+    /// ```
+    /// use eaux_sql_builder::{Cte, Detached, common, ident, int_literal};
+    /// let cte = Cte::new(
+    ///     ident!("c"),
+    ///     [ident!("a")],
+    ///     common::select(Detached, [int_literal(1)]),
+    /// );
+    /// let union = common::with(Detached, cte)
+    ///     .select([ident!("a")])
+    ///     .from(ident!("c"))
+    ///     .union(common::select(Detached, [ident!("a")]).from(ident!("t")));
+    /// ```
+    ///
+    /// A select that has its own `WITH` clause cannot be the right-hand side. This does not
+    /// compile:
+    ///
+    /// ```compile_fail
+    /// use eaux_sql_builder::{Cte, Detached, common, ident, int_literal};
+    /// let cte = Cte::new(
+    ///     ident!("c"),
+    ///     [ident!("a")],
+    ///     common::select(Detached, [int_literal(1)]),
+    /// );
+    /// let union = common::select(Detached, [ident!("a")])
+    ///     .from(ident!("t"))
+    ///     .union(common::with(Detached, cte).select([ident!("a")]).from(ident!("c")));
+    /// ```
     pub fn union<D2, S2: CanUnion>(
         mut self,
-        other: Select<D2, Detached, S2>,
-    ) -> Select<D, C, Combined> {
+        other: Select<D2, Detached, S2, NoWith>,
+    ) -> Select<D, C, Combined, W> {
         self.ast.unions.push(other.ast.first);
         self.state()
     }
 }
 
-impl<D, C> Select<D, C, Combined> {
-    /// `UNION other`. Rows that are equal are returned once. Only the select itself is taken
-    /// from `other`; a `WITH` clause in front of `other` is not carried over.
-    pub fn union<D2, S2: CanUnion>(mut self, other: Select<D2, Detached, S2>) -> Self {
+impl<D, C, W> Select<D, C, Combined, W> {
+    /// `UNION other`. Rows that are equal are returned once. As with the first `union`, `other`
+    /// cannot have a `WITH` clause of its own.
+    pub fn union<D2, S2: CanUnion>(mut self, other: Select<D2, Detached, S2, NoWith>) -> Self {
         self.ast.unions.push(other.ast.first);
         self
     }
 }
 
-impl<D, C, S: CanOrder> Select<D, C, S> {
+impl<D, C, S: CanOrder, W> Select<D, C, S, W> {
     /// `ORDER BY terms`
     pub fn order_by<const N: usize>(
         mut self,
         terms: [impl Into<OrderTerm>; N],
-    ) -> Select<D, C, Ordered> {
+    ) -> Select<D, C, Ordered, W> {
         const { non_empty::<N>() };
         self.ast.order_by = terms.into_iter().map(Into::into).collect();
         self.state()
     }
 }
 
-impl<D, C, S: CanLimit> Select<D, C, S> {
+impl<D, C, S: CanLimit, W> Select<D, C, S, W> {
     /// `LIMIT count`. Pass [`val`](crate::val) to bind the count, or
     /// [`int_literal`](crate::int_literal) to write it into the text.
-    pub fn limit(self, count: impl Into<Expr>) -> Select<D, C, Limited> {
+    pub fn limit(self, count: impl Into<Expr>) -> Select<D, C, Limited, W> {
         self.limit_opt(Some(count))
     }
 
     /// `LIMIT count` if `count` is set, and no `LIMIT` clause if it is not.
-    pub fn limit_opt(mut self, count: Option<impl Into<Expr>>) -> Select<D, C, Limited> {
+    pub fn limit_opt(mut self, count: Option<impl Into<Expr>>) -> Select<D, C, Limited, W> {
         self.ast.limit = count.map(Into::into);
         self.state()
     }
 }
 
-terminals!(Select);
+terminals!(Select, W);
 
 impl Render for WithAst {
     fn render(&self, out: &mut Renderer) {
@@ -383,10 +442,7 @@ impl Render for Core {
             out.push(" ON ");
             out.expr(&join.on);
         }
-        if let Some(filter) = &self.filter {
-            out.push(" WHERE ");
-            out.expr(filter);
-        }
+        out.where_clause(self.filter.as_ref());
     }
 }
 

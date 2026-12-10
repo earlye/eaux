@@ -2,7 +2,7 @@
 //! express transaction control or a second statement.
 //!
 //! - [`turso`] and [`common`] hold the entry points: `select`, `insert_into`, `update`,
-//!   `delete`, `with_recursive`, `create_table`, `create_index` and `drop_table`.
+//!   `delete`, `with`, `with_recursive`, `create_table`, `create_index` and `drop_table`.
 //! - Each entry point takes the host's connection, which implements [`Connection`], or
 //!   [`Detached`] for a statement to keep or to use inside another statement.
 //! - [`Ident`] is a table or column name, [`Expr`] is an expression, and [`val`] turns a value

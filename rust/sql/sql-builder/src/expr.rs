@@ -236,6 +236,10 @@ pub fn int_literal(value: i64) -> Expr {
 
 /// A string that is written into the text of the statement instead of being bound. The builder
 /// writes it inside single quotes and doubles each single quote in it.
+///
+/// A NUL byte is written as it is. Some drivers end the text of a statement at a NUL byte, and
+/// with such a driver the statement fails to prepare. Bind a text that can contain a NUL byte
+/// with [`val`] instead.
 pub fn text_literal(value: impl Into<String>) -> Expr {
     Expr::new(Node::Text(value.into()))
 }

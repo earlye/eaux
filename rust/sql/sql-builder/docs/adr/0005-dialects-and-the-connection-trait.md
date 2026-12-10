@@ -2,12 +2,15 @@
 
 Status: accepted, 2026-12-10
 
-The user decided that dialects are separate builder types, that the
+The maintainer decided that dialects are separate builder types, that the
 connection decides which builder a caller gets, and that the dependency
-between the builder and the host is inverted. How the types express that,
-and the answers to open questions 10, 11 and 12 of the `typed-sql-builder`
-handoff issue, adopt the handoff's recommendations. The user did not decide
-those individually.
+between the builder and the host is inverted. The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left three things open: how rows
+are read, what happens to a statement that is prepared and never run, and
+which SQL is common and which is turso only. How the types express the
+maintainer's decisions, and the answers to those three, adopt the issue's
+recommendations. The maintainer did not decide those individually.
 
 ## Decision
 
@@ -19,7 +22,7 @@ implemented for the `Turso` type alone; today that is `or_replace()`. The
 modules `common` and `turso` hold the entry points and type aliases.
 Postgres will be a third marker with its own module.
 
-What is common and what is turso only follows the recommendation:
+What is common and what is turso only follows the issue's recommendation:
 `INSERT OR REPLACE` and the names of the catalog tables are turso only.
 `ON CONFLICT`, `RETURNING`, `WITH RECURSIVE` and a subselect with `ORDER BY`
 and `LIMIT` are common.
@@ -54,13 +57,20 @@ can be prepared and dropped.
   parameters. If a later dialect has an expression that another lacks, the
   crate will need either a dialect on `Expr` or a check when a statement is
   rendered.
+- A `Query` carries no dialect either. A select loses its dialect when it
+  becomes a subselect, a `Cte`, the source of an insert, or the right-hand
+  side of a `union`, so a `Common` statement can contain a select that a
+  `Turso` builder made. Nothing goes wrong today, because no method of
+  `Select` is specific to turso. A dialect parameter on `Query` is left for
+  the postgres builder, which is the first that could need it.
 - The `Dialect` trait is sealed, so a host cannot add a database.
 - `Prepared::Row` has no lifetime parameter. A driver whose row type borrows
   from the statement, as rusqlite's does, will need the associated type to
   become generic over a lifetime. That is a breaking change to make when the
   first such driver is supported.
 - `CREATE TABLE` renders the column types `INTEGER`, `REAL`, `TEXT` and
-  `BLOB` for every dialect. Postgres has no `BLOB`, so phase 2 must make the
-  name of a column type depend on the dialect.
-- Check each placement against postgres when phase 2 starts. A wrong
-  placement shows only when a second dialect exists.
+  `BLOB` for every dialect. Postgres has no `BLOB`, so the postgres builder
+  must make the name of a column type depend on the dialect.
+- Check each feature in `Common` against postgres when the postgres builder
+  starts. A feature that was wrongly put in `Common` shows only when a
+  second dialect exists.

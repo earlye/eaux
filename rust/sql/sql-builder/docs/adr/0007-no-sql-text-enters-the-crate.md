@@ -2,10 +2,13 @@
 
 Status: accepted, 2026-12-10
 
-The user decided that the builder expresses no transaction control and that
-a builder statement is one statement. The means below, and the answers to
-open questions 8 and 9 of the `typed-sql-builder` handoff issue, adopt the
-handoff's recommendations. The user did not decide those individually.
+The maintainer decided that the builder expresses no transaction control and
+that a builder statement is one statement. The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left two things open: how a host
+runs several statements together, and what to do about statements whose
+exact text matters. The means below, and the answers to those two, adopt the
+issue's recommendations. The maintainer did not decide those individually.
 
 ## Decision
 

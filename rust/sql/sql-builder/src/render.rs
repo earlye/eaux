@@ -5,7 +5,8 @@ use crate::expr::{BinaryOp, Direction, Expr, Node, OrderTerm, Param};
 use crate::ident::Ident;
 use crate::value::Value;
 
-/// The syntax tree of one statement.
+/// A syntax tree that can be written as text: a whole statement, or a part of one such as a
+/// select or a `WITH` clause.
 pub(crate) trait Render {
     fn render(&self, out: &mut Renderer);
 }
@@ -46,15 +47,20 @@ impl Renderer {
         self.sql.push_str(text);
     }
 
-    pub(crate) fn ident(&mut self, ident: &Ident) {
-        self.sql.push('"');
-        for c in ident.as_str().chars() {
-            if c == '"' {
-                self.sql.push('"');
+    /// Writes `text` between two `quote` characters, with each `quote` inside it doubled.
+    fn quoted(&mut self, text: &str, quote: char) {
+        self.sql.push(quote);
+        for c in text.chars() {
+            if c == quote {
+                self.sql.push(quote);
             }
             self.sql.push(c);
         }
-        self.sql.push('"');
+        self.sql.push(quote);
+    }
+
+    pub(crate) fn ident(&mut self, ident: &Ident) {
+        self.quoted(ident.as_str(), '"');
     }
 
     pub(crate) fn idents(&mut self, idents: &[Ident]) {
@@ -83,17 +89,6 @@ impl Renderer {
             }
         };
         let _ = write!(self.sql, "?{number}");
-    }
-
-    fn text(&mut self, text: &str) {
-        self.sql.push('\'');
-        for c in text.chars() {
-            if c == '\'' {
-                self.sql.push('\'');
-            }
-            self.sql.push(c);
-        }
-        self.sql.push('\'');
     }
 
     pub(crate) fn exprs(&mut self, exprs: &[Expr]) {
@@ -144,7 +139,7 @@ impl Renderer {
             Node::Int(value) => {
                 let _ = write!(self.sql, "{value}");
             }
-            Node::Text(text) => self.text(text),
+            Node::Text(text) => self.quoted(text, '\''),
             Node::Null => self.push("NULL"),
             Node::CountAll => self.push("count(*)"),
             Node::Substr(arguments) => {
@@ -191,6 +186,31 @@ impl Renderer {
         }
     }
 
+    /// ` WHERE filter`, or nothing when there is no filter.
+    pub(crate) fn where_clause(&mut self, filter: Option<&Expr>) {
+        if let Some(filter) = filter {
+            self.push(" WHERE ");
+            self.expr(filter);
+        }
+    }
+
+    /// ` RETURNING columns`, or nothing when the list is empty.
+    pub(crate) fn returning(&mut self, columns: &[Expr]) {
+        if !columns.is_empty() {
+            self.push(" RETURNING ");
+            self.exprs(columns);
+        }
+    }
+
+    /// The list of a `SET`: `column = value, ...`.
+    pub(crate) fn sets(&mut self, sets: &[(Ident, Expr)]) {
+        self.list(sets, |out, (column, value)| {
+            out.ident(column);
+            out.push(" = ");
+            out.expr(value);
+        });
+    }
+
     pub(crate) fn order_by(&mut self, terms: &[OrderTerm]) {
         self.list(terms, |out, term| {
             out.expr(&term.expr);
@@ -205,7 +225,7 @@ impl Renderer {
 
 /// Renders `ast`, then drops it, then takes the values out of the parameters. Dropping the tree
 /// first leaves each value with one owner, so a value moves out without a copy unless the
-/// caller still holds a clone of its [`Param`].
+/// caller still holds a clone of its [`Param`] or of a fragment that contains it.
 pub(crate) fn finish(ast: impl Render) -> (String, Vec<Value>) {
     let mut out = Renderer::default();
     ast.render(&mut out);

@@ -31,10 +31,8 @@ impl Ident {
     /// Checks a name that arrives at run time.
     pub fn new(name: impl Into<String>) -> Result<Self> {
         let name = name.into();
-        match check(&name) {
-            Ok(()) => Ok(Self(Cow::Owned(name))),
-            Err(e) => Err(e),
-        }
+        check(&name)?;
+        Ok(Self(Cow::Owned(name)))
     }
 
     /// Checks a name that is written in the source.

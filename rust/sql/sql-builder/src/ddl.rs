@@ -70,6 +70,10 @@ impl Column {
     }
 
     /// `PRIMARY KEY` on this column alone.
+    ///
+    /// The builder does not count primary keys. If two columns of one table have this, or one
+    /// column has it and the table also has
+    /// [`CreateTable::primary_key`], the statement builds, and the database refuses it.
     pub fn primary_key(mut self) -> Self {
         self.primary_key = true;
         self
@@ -137,6 +141,16 @@ pub struct CreateTable<D, C, S> {
     marker: PhantomData<fn() -> (D, S)>,
 }
 
+impl<D, C, S> CreateTable<D, C, S> {
+    fn state<T>(self) -> CreateTable<D, C, T> {
+        CreateTable {
+            conn: self.conn,
+            ast: self.ast,
+            marker: PhantomData,
+        }
+    }
+}
+
 impl<D, C> CreateTable<D, C, Columns> {
     pub fn column(mut self, column: Column) -> Self {
         self.ast.columns.push(column);
@@ -144,14 +158,13 @@ impl<D, C> CreateTable<D, C, Columns> {
     }
 
     /// `PRIMARY KEY (columns)` over several columns, after the last column.
+    ///
+    /// The types allow this clause once. They do not see a column that already has
+    /// [`Column::primary_key`]; the database refuses a table that has both.
     pub fn primary_key<const N: usize>(mut self, columns: [Ident; N]) -> CreateTable<D, C, Keyed> {
         const { non_empty::<N>() };
         self.ast.primary_key = columns.into();
-        CreateTable {
-            conn: self.conn,
-            ast: self.ast,
-            marker: PhantomData,
-        }
+        self.state()
     }
 }
 

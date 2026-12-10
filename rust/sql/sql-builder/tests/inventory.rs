@@ -1,5 +1,7 @@
-//! Acceptance criteria 1 to 3, against the statement list
-//! `issues/attachments/01a0da47-1f2d1b0ec806-sql-inventory.md`.
+//! The acceptance test: the builder can write every statement of the statement list
+//! `issues/attachments/01a0da47-1f2d1b0ec806-sql-inventory.md`, each one prepares on turso, and
+//! each one carries the parameters that the original binds. The list belongs to the issue
+//! `issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`.
 //!
 //! [`cases`] builds every production statement of event-sorcerer that is neither transaction
 //! control nor a `PRAGMA`. Each case names its entry in the statement list (`id`) and the place
@@ -8,9 +10,15 @@
 //! [`INVENTORY`] is the list of the 106 ids, and the test fails unless the cases cover exactly
 //! that list.
 //!
-//! The test creates event-sorcerer's schema with the 19 DDL cases, then prepares every other
-//! case on that db, compares its parameters with the binds that the statement list records, and
-//! runs it.
+//! Each case also holds the text that the builder must render (`expected`). That text was read
+//! against the entry in the statement list: it has the same tables, columns, operators and
+//! clauses, and it binds the values that the original binds and writes the ones that the
+//! original writes into the text. It differs from the original in the ways that the README
+//! documents: every name is quoted, placeholders are numbered, and an alias has `AS`.
+//!
+//! The test creates event-sorcerer's schema with the 19 DDL cases, then checks every case: its
+//! text, the types of its parameters in the order of their placeholder numbers, that turso
+//! prepares it, and, unless the original is only prepared, that turso runs it.
 
 mod support;
 
@@ -173,31 +181,6 @@ impl Ty {
     }
 }
 
-/// The builder numbers parameters in the order in which they first appear in the text. The
-/// statement list gives binds in the order of the original's own numbers, which differs for a
-/// few statements. So the comparison is of the two collections, not of positions: every value
-/// must pair with one expected bind of its type, with none left over on either side.
-fn binds_match(expected: &[Ty], actual: &[Value]) -> bool {
-    let mut remaining = expected.to_vec();
-    // Pair the values that are not NULL first, and prefer a bind that cannot be NULL, so that
-    // the nullable binds stay free for the NULL values.
-    let mut ordered: Vec<&Value> = actual.iter().collect();
-    ordered.sort_by_key(|value| matches!(value, Value::Null));
-    for value in ordered {
-        let found = remaining
-            .iter()
-            .position(|ty| !ty.nullable() && ty.accepts(value))
-            .or_else(|| remaining.iter().position(|ty| ty.accepts(value)));
-        match found {
-            Some(i) => {
-                remaining.swap_remove(i);
-            }
-            None => return false,
-        }
-    }
-    remaining.is_empty()
-}
-
 enum Built {
     Rows(Statement<Turso, Rows>),
     NoRows(Statement<Turso, NoRows>),
@@ -246,7 +229,12 @@ struct Case {
     id: &'static str,
     cite: &'static str,
     shape: &'static str,
+    /// The types of the parameters, in the order of the builder's placeholder numbers: `?1`
+    /// first. The builder numbers parameters in the order in which they first appear in the
+    /// text. Where the original numbers them in another order, a comment on the case says so.
     binds: Vec<Ty>,
+    /// The text that the builder must render.
+    expected: &'static str,
     how: How,
     built: Built,
 }
@@ -255,6 +243,7 @@ struct Case {
 struct Cases(Vec<Case>);
 
 impl Cases {
+    #[allow(clippy::too_many_arguments)]
     fn add(
         &mut self,
         how: How,
@@ -262,6 +251,7 @@ impl Cases {
         cite: &'static str,
         shape: &'static str,
         binds: &[Ty],
+        expected: &'static str,
         built: impl Into<Built>,
     ) {
         self.0.push(Case {
@@ -269,13 +259,21 @@ impl Cases {
             cite,
             shape,
             binds: binds.to_vec(),
+            expected,
             how,
             built: built.into(),
         });
     }
 
-    fn run(&mut self, id: &'static str, cite: &'static str, binds: &[Ty], built: impl Into<Built>) {
-        self.add(How::Run, id, cite, "", binds, built);
+    fn run(
+        &mut self,
+        id: &'static str,
+        cite: &'static str,
+        binds: &[Ty],
+        expected: &'static str,
+        built: impl Into<Built>,
+    ) {
+        self.add(How::Run, id, cite, "", binds, expected, built);
     }
 
     fn shape(
@@ -284,17 +282,37 @@ impl Cases {
         cite: &'static str,
         shape: &'static str,
         binds: &[Ty],
+        expected: &'static str,
         built: impl Into<Built>,
     ) {
-        self.add(How::Run, id, cite, shape, binds, built);
+        self.add(How::Run, id, cite, shape, binds, expected, built);
     }
 
-    fn schema(&mut self, id: &'static str, cite: &'static str, built: impl Into<Built>) {
-        self.add(How::Schema, id, cite, "", &[], built);
+    fn schema(
+        &mut self,
+        id: &'static str,
+        cite: &'static str,
+        expected: &'static str,
+        built: impl Into<Built>,
+    ) {
+        self.add(How::Schema, id, cite, "", &[], expected, built);
     }
 
-    fn probe(&mut self, id: &'static str, cite: &'static str, built: impl Into<Built>) {
-        self.add(How::PrepareOnly, id, cite, "", &[], built);
+    /// A statement that the original prepares and never runs. None of them binds anything.
+    fn probe(
+        &mut self,
+        id: &'static str,
+        cite: &'static str,
+        expected: &'static str,
+        built: impl Into<Built>,
+    ) {
+        let built = built.into();
+        assert!(
+            built.params().is_empty(),
+            "{id} ({cite}): a statement that is only prepared has no parameters, this one carries {:?}",
+            built.params(),
+        );
+        self.add(How::PrepareOnly, id, cite, "", &[], expected, built);
     }
 }
 
@@ -735,22 +753,35 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "L2",
         "log.rs:52",
+        r#"CREATE TABLE IF NOT EXISTS "es_raft_log" ("log_index" INTEGER PRIMARY KEY, "meta_json" BLOB NOT NULL, "payload" BLOB)"#,
         table(ES_RAFT_LOG)
             .column(integer(LOG_INDEX).primary_key())
             .column(blob(META_JSON).not_null())
             .column(blob(PAYLOAD))
             .build(),
     );
-    cases.schema("L3", "log.rs:53", meta_table(ES_RAFT_LOG_META));
+    cases.schema(
+        "L3",
+        "log.rs:53",
+        r#"CREATE TABLE IF NOT EXISTS "es_raft_log_meta" ("key" TEXT PRIMARY KEY, "value_json" BLOB NOT NULL)"#,
+        meta_table(ES_RAFT_LOG_META),
+    );
     cases.schema(
         "S1",
         "state_machine.rs:84",
+        r#"CREATE TABLE IF NOT EXISTS "es_raft_state_machine_meta" ("key" TEXT PRIMARY KEY, "value_json" BLOB NOT NULL)"#,
         meta_table(ES_RAFT_STATE_MACHINE_META),
     );
-    cases.schema("E-DDL:86", "event_store.rs:86", bundle_table(ES_BUNDLES));
+    cases.schema(
+        "E-DDL:86",
+        "event_store.rs:86",
+        r#"CREATE TABLE IF NOT EXISTS "es_bundles" ("log_index" INTEGER PRIMARY KEY, "bytes" BLOB NOT NULL, "unstored_delete_after" INTEGER, "unstored_ranges" TEXT)"#,
+        bundle_table(ES_BUNDLES),
+    );
     cases.schema(
         "E-DDL:92",
         "event_store.rs:92",
+        r#"CREATE INDEX IF NOT EXISTS "es_bundles_unstored_delete_after" ON "es_bundles" ("unstored_delete_after", "log_index")"#,
         index(
             Ident::from_static("es_bundles_unstored_delete_after"),
             ES_BUNDLES,
@@ -760,11 +791,13 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:94",
         "event_store.rs:94",
+        r#"CREATE TABLE IF NOT EXISTS "es_events" ("id" TEXT PRIMARY KEY, "log_index" INTEGER NOT NULL, "part" INTEGER NOT NULL, "topic" TEXT NOT NULL, "event_kind" TEXT NOT NULL, "headers" BLOB NOT NULL, "part_start" INTEGER NOT NULL, "body_start" INTEGER NOT NULL, "part_end" INTEGER NOT NULL, "ingested_at" INTEGER NOT NULL, "delete_after" INTEGER, "deleted_by" TEXT)"#,
         event_table_columns(table(ES_EVENTS), text(ID).primary_key()).build(),
     );
     cases.schema(
         "E-DDL:108",
         "event_store.rs:108",
+        r#"CREATE INDEX IF NOT EXISTS "es_events_topic_log_index" ON "es_events" ("topic", "log_index")"#,
         index(
             Ident::from_static("es_events_topic_log_index"),
             ES_EVENTS,
@@ -774,6 +807,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:109",
         "event_store.rs:109",
+        r#"CREATE INDEX IF NOT EXISTS "es_events_delete_after_id" ON "es_events" ("delete_after", "id")"#,
         index(
             Ident::from_static("es_events_delete_after_id"),
             ES_EVENTS,
@@ -783,6 +817,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:110",
         "event_store.rs:110",
+        r#"CREATE INDEX IF NOT EXISTS "es_events_position" ON "es_events" ("log_index", "part")"#,
         index(
             Ident::from_static("es_events_position"),
             ES_EVENTS,
@@ -793,6 +828,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:111",
         "event_store.rs:111",
+        r#"CREATE TABLE IF NOT EXISTS "es_link_edges" ("link_key" TEXT NOT NULL, "target_id" TEXT NOT NULL REFERENCES "es_events" ("id") ON DELETE CASCADE, "source_id" TEXT NOT NULL REFERENCES "es_events" ("id") ON DELETE CASCADE, PRIMARY KEY ("target_id", "link_key", "source_id"))"#,
         table(ES_LINK_EDGES)
             .column(text(LINK_KEY).not_null())
             .column(text(TARGET_ID).not_null().references(event()))
@@ -803,6 +839,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:117",
         "event_store.rs:117",
+        r#"CREATE INDEX IF NOT EXISTS "es_link_edges_source_id" ON "es_link_edges" ("source_id")"#,
         index(
             Ident::from_static("es_link_edges_source_id"),
             ES_LINK_EDGES,
@@ -812,6 +849,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:118",
         "event_store.rs:118",
+        r#"CREATE TABLE IF NOT EXISTS "es_evict_purges" ("log_index" INTEGER NOT NULL, "part" INTEGER NOT NULL, "request_id" TEXT NOT NULL, "start_of_chain" TEXT NOT NULL, "link_key" TEXT NOT NULL, PRIMARY KEY ("log_index", "part"))"#,
         table(ES_EVICT_PURGES)
             .column(integer(LOG_INDEX).not_null())
             .column(integer(PART).not_null())
@@ -824,6 +862,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:126",
         "event_store.rs:126",
+        r#"CREATE TABLE IF NOT EXISTS "es_ttl_recalcs" ("log_index" INTEGER NOT NULL, "part" INTEGER NOT NULL, "request_id" TEXT NOT NULL, "topic" TEXT NOT NULL, "as_projection" INTEGER NOT NULL, "mode" TEXT NOT NULL, "ttl_millis" INTEGER, "tombstone_ttl_millis" INTEGER, "delete_after" INTEGER, "tombstone_purge_after" INTEGER, "cursor_log_index" INTEGER, "cursor_part" INTEGER, "cursor_id" TEXT, PRIMARY KEY ("log_index", "part"))"#,
         table(ES_TTL_RECALCS)
             .column(integer(LOG_INDEX).not_null())
             .column(integer(PART).not_null())
@@ -844,6 +883,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:142",
         "event_store.rs:142",
+        r#"CREATE TABLE IF NOT EXISTS "es_group_config" ("key" TEXT PRIMARY KEY, "value" TEXT NOT NULL)"#,
         table(ES_GROUP_CONFIG)
             .column(text(KEY).primary_key())
             .column(text(VALUE).not_null())
@@ -852,6 +892,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:146",
         "event_store.rs:146",
+        r#"CREATE TABLE IF NOT EXISTS "es_checkpoint_staging" ("id" TEXT NOT NULL, "log_index" INTEGER NOT NULL, "part" INTEGER NOT NULL, "topic" TEXT NOT NULL, "event_kind" TEXT NOT NULL, "headers" BLOB NOT NULL, "part_start" INTEGER NOT NULL, "body_start" INTEGER NOT NULL, "part_end" INTEGER NOT NULL, "ingested_at" INTEGER NOT NULL, "delete_after" INTEGER, "deleted_by" TEXT, PRIMARY KEY ("log_index", "part"))"#,
         event_table_columns(table(ES_CHECKPOINT_STAGING), text(ID).not_null())
             .primary_key([LOG_INDEX, PART])
             .build(),
@@ -859,6 +900,7 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "E-DDL:161",
         "event_store.rs:161",
+        r#"CREATE TABLE IF NOT EXISTS "es_checkpoint_staging_bundles" ("log_index" INTEGER PRIMARY KEY, "bytes" BLOB NOT NULL, "unstored_delete_after" INTEGER, "unstored_ranges" TEXT)"#,
         bundle_table(ES_CHECKPOINT_STAGING_BUNDLES),
     );
 
@@ -876,16 +918,19 @@ fn schema(cases: &mut Cases) {
     cases.schema(
         "P1",
         "projection.rs:219",
+        r#"CREATE TABLE IF NOT EXISTS "metrics.health_projections" ("id" TEXT PRIMARY KEY, "source_index" INTEGER NOT NULL, "headers" BLOB NOT NULL, "body" BLOB NOT NULL, "delete_after" INTEGER, "deleted_by" TEXT, "upserted_at" INTEGER NOT NULL, "upserted_log_index" INTEGER NOT NULL, "upserted_part" INTEGER NOT NULL)"#,
         row_columns(table(projection_table()).column(text(ID).primary_key())).build(),
     );
     cases.schema(
         "P2",
         "projection.rs:230",
+        r#"CREATE INDEX IF NOT EXISTS "metrics.health_projections_delete_after_id" ON "metrics.health_projections" ("delete_after", "id")"#,
         index(projection_index(), projection_table(), [DELETE_AFTER, ID]),
     );
     cases.schema(
         "P15",
         "projection.rs:725",
+        r#"CREATE TABLE IF NOT EXISTS "es_checkpoint_projection_staging" ("projection_type" TEXT NOT NULL, "id" TEXT NOT NULL, "source_index" INTEGER NOT NULL, "headers" BLOB NOT NULL, "body" BLOB NOT NULL, "delete_after" INTEGER, "deleted_by" TEXT, "upserted_at" INTEGER NOT NULL, "upserted_log_index" INTEGER NOT NULL, "upserted_part" INTEGER NOT NULL, PRIMARY KEY ("projection_type", "id"))"#,
         row_columns(
             table(ES_CHECKPOINT_PROJECTION_STAGING)
                 .column(text(PROJECTION_TYPE).not_null())
@@ -901,6 +946,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "T1",
         "turso_db.rs:308",
         &[],
+        r#"SELECT "name" FROM "sqlite_schema" WHERE "type" = 'table'"#,
         select([NAME])
             .from(SQLITE_SCHEMA)
             .where_(col(TYPE).eq(text_literal("table")))
@@ -909,6 +955,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
     cases.probe(
         "L1",
         "log.rs:49",
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" LIMIT 0"#,
         select([LOG_INDEX, META_JSON, PAYLOAD])
             .from(ES_RAFT_LOG)
             .limit(int_literal(0))
@@ -919,6 +966,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "log.rs:109",
         "no bounds, ASC",
         &[],
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" ORDER BY "log_index" ASC"#,
         l4(None, None, Direction::Asc, None),
     );
     cases.shape(
@@ -926,6 +974,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "log.rs:109",
         "lower bound",
         &[Int],
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" WHERE "log_index" >= ?1 ORDER BY "log_index" ASC"#,
         l4(Some(1), None, Direction::Asc, None),
     );
     cases.shape(
@@ -933,6 +982,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "log.rs:109",
         "upper bound",
         &[Int],
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" WHERE "log_index" < ?1 ORDER BY "log_index" ASC"#,
         l4(None, Some(9), Direction::Asc, None),
     );
     cases.shape(
@@ -940,6 +990,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "log.rs:109",
         "both bounds",
         &[Int, Int],
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" WHERE "log_index" >= ?1 AND "log_index" < ?2 ORDER BY "log_index" ASC"#,
         l4(Some(1), Some(9), Direction::Asc, None),
     );
     cases.shape(
@@ -947,12 +998,14 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "log.rs:109",
         "DESC LIMIT 1",
         &[],
+        r#"SELECT "log_index", "meta_json", "payload" FROM "es_raft_log" ORDER BY "log_index" DESC LIMIT 1"#,
         l4(None, None, Direction::Desc, Some(1)),
     );
     cases.run(
         "L5",
         "log.rs:233",
         &[Int],
+        r#"DELETE FROM "es_raft_log" WHERE "log_index" >= ?1"#,
         delete_from(ES_RAFT_LOG)
             .where_(col(LOG_INDEX).ge(val(5)))
             .build(),
@@ -961,6 +1014,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "L6",
         "log.rs:245",
         &[Int],
+        r#"DELETE FROM "es_raft_log" WHERE "log_index" <= ?1"#,
         delete_from(ES_RAFT_LOG)
             .where_(col(LOG_INDEX).le(val(5)))
             .build(),
@@ -969,6 +1023,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "L7",
         "log.rs:281",
         &[Int, Blob, BlobOrNull],
+        r#"INSERT OR REPLACE INTO "es_raft_log" ("log_index", "meta_json", "payload") VALUES (?1, ?2, ?3)"#,
         insert_into(ES_RAFT_LOG)
             .or_replace()
             .columns([LOG_INDEX, META_JSON, PAYLOAD])
@@ -979,6 +1034,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "L8",
         "log.rs:313",
         &[Text, Blob],
+        r#"INSERT OR REPLACE INTO "es_raft_log_meta" ("key", "value_json") VALUES (?1, ?2)"#,
         insert_into(ES_RAFT_LOG_META)
             .or_replace()
             .columns([KEY, VALUE_JSON])
@@ -989,6 +1045,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "L9",
         "log.rs:331",
         &[Text],
+        r#"SELECT "value_json" FROM "es_raft_log_meta" WHERE "key" = ?1"#,
         select([VALUE_JSON])
             .from(ES_RAFT_LOG_META)
             .where_(col(KEY).eq(val("vote")))
@@ -998,6 +1055,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "S2",
         "state_machine.rs:533",
         &[Text, Blob],
+        r#"INSERT OR REPLACE INTO "es_raft_state_machine_meta" ("key", "value_json") VALUES (?1, ?2)"#,
         insert_into(ES_RAFT_STATE_MACHINE_META)
             .or_replace()
             .columns([KEY, VALUE_JSON])
@@ -1008,6 +1066,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "S3",
         "state_machine.rs:553",
         &[Text],
+        r#"SELECT "value_json" FROM "es_raft_state_machine_meta" WHERE "key" = ?1"#,
         select([VALUE_JSON])
             .from(ES_RAFT_STATE_MACHINE_META)
             .where_(col(KEY).eq(val("applied")))
@@ -1017,6 +1076,7 @@ fn turso_db_log_and_state_machine(cases: &mut Cases) {
         "S4",
         "state_machine.rs:622",
         &[Text],
+        r#"DELETE FROM "es_raft_state_machine_meta" WHERE "key" = ?1"#,
         delete_from(ES_RAFT_STATE_MACHINE_META)
             .where_(col(KEY).eq(val("applied")))
             .build(),
@@ -1027,6 +1087,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
     cases.probe(
         "E-P1",
         "event_store.rs:173",
+        r#"SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_bundles" LIMIT 0"#,
         select(BUNDLE_COLUMNS)
             .from(ES_BUNDLES)
             .limit(int_literal(0))
@@ -1035,6 +1096,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
     cases.probe(
         "E-P2",
         "event_store.rs:174",
+        r#"SELECT "id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by" FROM "es_events" LIMIT 0"#,
         select(EVENT_COLUMNS)
             .from(ES_EVENTS)
             .limit(int_literal(0))
@@ -1043,6 +1105,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
     cases.probe(
         "E-P3",
         "event_store.rs:176",
+        r#"SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_checkpoint_staging_bundles" LIMIT 0"#,
         select(BUNDLE_COLUMNS)
             .from(ES_CHECKPOINT_STAGING_BUNDLES)
             .limit(int_literal(0))
@@ -1051,6 +1114,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
     cases.probe(
         "E-P4",
         "event_store.rs:178",
+        r#"SELECT "id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by" FROM "es_checkpoint_staging" LIMIT 0"#,
         select(EVENT_COLUMNS)
             .from(ES_CHECKPOINT_STAGING)
             .limit(int_literal(0))
@@ -1060,6 +1124,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E1",
         "event_store.rs:384",
         &[Text],
+        r#"SELECT 1 FROM "es_events" WHERE "id" = ?1 LIMIT 1"#,
         select([int_literal(1)])
             .from(ES_EVENTS)
             .where_(col(ID).eq(val("id")))
@@ -1070,6 +1135,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E2",
         "event_store.rs:392",
         &[Text],
+        r#"SELECT 1 FROM "es_events" WHERE "id" = ?1 AND "deleted_by" IS NULL LIMIT 1"#,
         select([int_literal(1)])
             .from(ES_EVENTS)
             .where_(col(ID).eq(val("id")).and(col(DELETED_BY).is_null()))
@@ -1080,6 +1146,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E3",
         "event_store.rs:416",
         &EVENT_BINDS,
+        r#"INSERT INTO "es_events" ("id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) ON CONFLICT ("id") DO NOTHING"#,
         insert_into(ES_EVENTS)
             .columns(EVENT_COLUMNS)
             .values(event_values())
@@ -1087,11 +1154,18 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             .do_nothing()
             .build(),
     );
-    for (shape, table) in [
-        ("es_bundles", ES_BUNDLES),
+    for (shape, table, expected_e4, expected_e5) in [
+        (
+            "es_bundles",
+            ES_BUNDLES,
+            r#"INSERT OR REPLACE INTO "es_bundles" ("log_index", "bytes", "unstored_delete_after", "unstored_ranges") VALUES (?1, ?2, ?3, ?4)"#,
+            r#"SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_bundles" WHERE "log_index" >= ?1 ORDER BY "log_index" LIMIT ?2"#,
+        ),
         (
             "es_checkpoint_staging_bundles",
             ES_CHECKPOINT_STAGING_BUNDLES,
+            r#"INSERT OR REPLACE INTO "es_checkpoint_staging_bundles" ("log_index", "bytes", "unstored_delete_after", "unstored_ranges") VALUES (?1, ?2, ?3, ?4)"#,
+            r#"SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_checkpoint_staging_bundles" WHERE "log_index" >= ?1 ORDER BY "log_index" LIMIT ?2"#,
         ),
     ] {
         cases.shape(
@@ -1099,6 +1173,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             "event_store.rs:474",
             shape,
             &[Int, Blob, IntOrNull, TextOrNull],
+            expected_e4,
             insert_into(&table)
                 .or_replace()
                 .columns(BUNDLE_COLUMNS)
@@ -1110,6 +1185,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             "event_store.rs:529",
             shape,
             &[Int, Int],
+            expected_e5,
             select(BUNDLE_COLUMNS)
                 .from(&table)
                 .where_(col(LOG_INDEX).ge(val(0)))
@@ -1122,6 +1198,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E6",
         "event_store.rs:570",
         &[Blob, Int],
+        r#"UPDATE "es_bundles" SET "bytes" = ?1 WHERE "log_index" = ?2"#,
         update(ES_BUNDLES)
             .set(BYTES, val(vec![0u8; 4]))
             .where_(col(LOG_INDEX).eq(val(1)))
@@ -1131,6 +1208,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E7",
         "event_store.rs:597",
         &[Int],
+        r#"SELECT "part_start", "part_end" FROM "es_events" WHERE "log_index" = ?1"#,
         select([PART_START, PART_END])
             .from(ES_EVENTS)
             .where_(col(LOG_INDEX).eq(val(1)))
@@ -1141,6 +1219,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E8",
         "event_store.rs:618",
         &[Int, Int],
+        r#"DELETE FROM "es_bundles" WHERE "log_index" = ?1 AND ("unstored_delete_after" IS NULL OR "unstored_delete_after" < ?2) AND NOT EXISTS (SELECT 1 FROM "es_events" WHERE "log_index" = ?1)"#,
         delete_from(ES_BUNDLES)
             .where_(
                 col(LOG_INDEX)
@@ -1162,6 +1241,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E9",
         "event_store.rs:675",
         &[],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part""#,
         select_events()
             .where_(live())
             .order_by([E.col(LOG_INDEX), E.col(PART)])
@@ -1171,6 +1251,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E10",
         "event_store.rs:691",
         &[Text, Text],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."id" = ?1 AND "e"."topic" = ?2 AND "e"."deleted_by" IS NULL"#,
         select_events()
             .where_(
                 E.col(ID)
@@ -1184,6 +1265,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E11",
         "event_store.rs:708",
         &[Text],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."id" = ?1 AND "e"."deleted_by" IS NULL"#,
         select_events()
             .where_(E.col(ID).eq(val("id")).and(live()))
             .build(),
@@ -1193,6 +1275,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "event_store.rs:760",
         "topic only",
         &[Text],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."topic" = ?1 AND "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part""#,
         e12(None, None, None),
     );
     cases.shape(
@@ -1200,6 +1283,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "event_store.rs:760",
         "after",
         &[Text, Int],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."topic" = ?1 AND "e"."deleted_by" IS NULL AND "e"."log_index" > ?2 ORDER BY "e"."log_index", "e"."part""#,
         e12(Some(1), None, None),
     );
     cases.shape(
@@ -1207,23 +1291,41 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "event_store.rs:760",
         "after, up to, limit",
         &[Text, Int, Int, Int],
+        r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."topic" = ?1 AND "e"."deleted_by" IS NULL AND "e"."log_index" > ?2 AND "e"."log_index" <= ?3 ORDER BY "e"."log_index", "e"."part" LIMIT ?4"#,
         e12(Some(1), Some(9), Some(100)),
     );
-    for (shape, table) in [
-        ("projection table", projection_table()),
-        ("staging table", ES_CHECKPOINT_PROJECTION_STAGING),
+    for (shape, table, expected_e13) in [
+        (
+            "projection table",
+            projection_table(),
+            r#"SELECT count(*) FROM "metrics.health_projections""#,
+        ),
+        (
+            "staging table",
+            ES_CHECKPOINT_PROJECTION_STAGING,
+            r#"SELECT count(*) FROM "es_checkpoint_projection_staging""#,
+        ),
     ] {
         cases.shape(
             "E13",
             "event_store.rs:872",
             shape,
             &[],
+            expected_e13,
             select([count_all()]).from(table).build(),
         );
     }
-    for (shape, table) in [
-        ("es_events", ES_EVENTS),
-        ("es_checkpoint_staging", ES_CHECKPOINT_STAGING),
+    for (shape, table, expected_e14) in [
+        (
+            "es_events",
+            ES_EVENTS,
+            r#"SELECT "id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by" FROM "es_events" WHERE "log_index" >= ?1 AND ("log_index" > ?1 OR "part" > ?2) ORDER BY "log_index", "part" LIMIT ?3"#,
+        ),
+        (
+            "es_checkpoint_staging",
+            ES_CHECKPOINT_STAGING,
+            r#"SELECT "id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by" FROM "es_checkpoint_staging" WHERE "log_index" >= ?1 AND ("log_index" > ?1 OR "part" > ?2) ORDER BY "log_index", "part" LIMIT ?3"#,
+        ),
     ] {
         let log_index = param(-1);
         cases.shape(
@@ -1231,6 +1333,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             "event_store.rs:898",
             shape,
             &[Int, Int, Int],
+            expected_e14,
             select(EVENT_COLUMNS)
                 .from(table)
                 .where_(
@@ -1247,21 +1350,37 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E15",
         "event_store.rs:921",
         &[Int, Int],
+        r#"SELECT "id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by" FROM "es_events" WHERE "log_index" = ?1 AND "part" > ?2 ORDER BY "part""#,
         select(EVENT_COLUMNS)
             .from(ES_EVENTS)
             .where_(col(LOG_INDEX).eq(val(1)).and(col(PART).gt(val(-1))))
             .order_by([PART])
             .build(),
     );
-    for (shape, topic, binds) in [
-        ("any topic", None, &[Int, Int, Int][..]),
-        ("one topic", Some("topic"), &[Int, Int, Int, Text][..]),
+    // The original numbers the limit `?3` and the topic `?4`, and writes the topic first. The
+    // builder numbers by first appearance, so with a topic the topic is `?3` and the limit `?4`.
+    for (shape, topic, binds, expected_e16, expected_e17) in [
+        (
+            "any topic",
+            None,
+            &[Int, Int, Int][..],
+            r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part" LIMIT ?3"#,
+            r#"SELECT count(*) FROM (SELECT 1 FROM "es_events" AS "e" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL ORDER BY "e"."log_index", "e"."part" LIMIT ?3)"#,
+        ),
+        (
+            "one topic",
+            Some("topic"),
+            &[Int, Int, Text, Int][..],
+            r#"SELECT "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_events" AS "e" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL AND "e"."topic" = ?3 ORDER BY "e"."log_index", "e"."part" LIMIT ?4"#,
+            r#"SELECT count(*) FROM (SELECT 1 FROM "es_events" AS "e" WHERE "e"."log_index" >= ?1 AND ("e"."log_index" > ?1 OR "e"."part" > ?2) AND "e"."deleted_by" IS NULL AND "e"."topic" = ?3 ORDER BY "e"."log_index", "e"."part" LIMIT ?4)"#,
+        ),
     ] {
         cases.shape(
             "E16",
             "event_store.rs:945",
             shape,
             binds,
+            expected_e16,
             after(select_events(), topic).build(),
         );
         cases.shape(
@@ -1269,6 +1388,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
             "event_store.rs:964",
             shape,
             binds,
+            expected_e17,
             select([count_all()])
                 .from(after(
                     select([int_literal(1)]).from(ES_EVENTS.alias(E)),
@@ -1281,24 +1401,51 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E18",
         "event_store.rs:1010",
         &EVENT_BINDS,
+        r#"INSERT INTO "es_checkpoint_staging" ("id", "log_index", "part", "topic", "event_kind", "headers", "part_start", "body_start", "part_end", "ingested_at", "delete_after", "deleted_by") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)"#,
         insert_into(ES_CHECKPOINT_STAGING)
             .columns(EVENT_COLUMNS)
             .values(event_values())
             .build(),
     );
-    for (id, cite, table) in [
-        ("E19", "event_store.rs:1022", ES_CHECKPOINT_STAGING),
-        ("E20", "event_store.rs:1023", ES_CHECKPOINT_STAGING_BUNDLES),
-        ("E21", "event_store.rs:1037", ES_LINK_EDGES),
-        ("E22", "event_store.rs:1038", ES_EVENTS),
-        ("E23", "event_store.rs:1039", ES_BUNDLES),
+    for (id, cite, table, expected) in [
+        (
+            "E19",
+            "event_store.rs:1022",
+            ES_CHECKPOINT_STAGING,
+            r#"DELETE FROM "es_checkpoint_staging""#,
+        ),
+        (
+            "E20",
+            "event_store.rs:1023",
+            ES_CHECKPOINT_STAGING_BUNDLES,
+            r#"DELETE FROM "es_checkpoint_staging_bundles""#,
+        ),
+        (
+            "E21",
+            "event_store.rs:1037",
+            ES_LINK_EDGES,
+            r#"DELETE FROM "es_link_edges""#,
+        ),
+        (
+            "E22",
+            "event_store.rs:1038",
+            ES_EVENTS,
+            r#"DELETE FROM "es_events""#,
+        ),
+        (
+            "E23",
+            "event_store.rs:1039",
+            ES_BUNDLES,
+            r#"DELETE FROM "es_bundles""#,
+        ),
     ] {
-        cases.run(id, cite, &[], delete_from(table).build());
+        cases.run(id, cite, &[], expected, delete_from(table).build());
     }
     cases.run(
         "E24",
         "event_store.rs:1041",
         &[],
+        r#"INSERT INTO "es_bundles" ("log_index", "bytes", "unstored_delete_after", "unstored_ranges") SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_checkpoint_staging_bundles""#,
         insert_into(ES_BUNDLES)
             .columns(BUNDLE_COLUMNS)
             .select(select(BUNDLE_COLUMNS).from(ES_CHECKPOINT_STAGING_BUNDLES))
@@ -1308,6 +1455,7 @@ fn event_store_probes_to_e25(cases: &mut Cases) {
         "E25",
         "event_store.rs:1101",
         &[Text, Text, Text],
+        r#"INSERT INTO "es_link_edges" ("link_key", "target_id", "source_id") SELECT ?1, "id", ?2 FROM "es_events" WHERE "id" = ?3 AND "deleted_by" IS NULL"#,
         insert_into(ES_LINK_EDGES)
             .columns([LINK_KEY, TARGET_ID, SOURCE_ID])
             .select(
@@ -1325,6 +1473,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1127",
         "any link key",
         &[Text],
+        r#"SELECT "l"."link_key", "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_link_edges" AS "l" JOIN "es_events" AS "e" ON "e"."id" = "l"."source_id" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "l"."target_id" = ?1 ORDER BY "e"."log_index", "e"."part", "l"."link_key""#,
         e26(None),
     );
     cases.shape(
@@ -1332,12 +1481,14 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1127",
         "one link key",
         &[Text, Text],
+        r#"SELECT "l"."link_key", "e"."id", "e"."log_index", "e"."part", "e"."topic", "e"."event_kind", "e"."headers", "e"."part_start", "e"."body_start", "e"."part_end", "e"."ingested_at", "e"."delete_after", "e"."deleted_by", substr("b"."bytes", "e"."body_start" + 1, "e"."part_end" - "e"."body_start") FROM "es_link_edges" AS "l" JOIN "es_events" AS "e" ON "e"."id" = "l"."source_id" LEFT JOIN "es_bundles" AS "b" ON "b"."log_index" = "e"."log_index" WHERE "l"."target_id" = ?1 AND "l"."link_key" = ?2 ORDER BY "e"."log_index", "e"."part", "l"."link_key""#,
         e26(Some("physical")),
     );
     cases.run(
         "E27",
         "event_store.rs:1156",
         &[Text],
+        r#"SELECT 1 FROM "sqlite_master" WHERE "type" = 'table' AND "name" = ?1 LIMIT 1"#,
         select([int_literal(1)])
             .from(SQLITE_MASTER)
             .where_(
@@ -1352,6 +1503,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E28",
         "event_store.rs:1229",
         &[],
+        r#"SELECT "id", "topic", "deleted_by" IS NULL, "log_index", "part_start", "part_end" FROM "es_events" WHERE "id" IN (SELECT "id" FROM "es_events" WHERE "delete_after" < 1700000000000 ORDER BY "delete_after", "id" LIMIT 500)"#,
         select([
             col(ID),
             col(TOPIC),
@@ -1368,12 +1520,14 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E29",
         "event_store.rs:1276",
         &[Text],
+        r#"DELETE FROM "es_events" WHERE "id" = ?1"#,
         delete_from(ES_EVENTS).where_(col(ID).eq(val("id"))).build(),
     );
     cases.run(
         "E30",
         "event_store.rs:1296",
         &[Blob, Int, Text, Text],
+        r#"UPDATE "es_events" SET "headers" = ?1, "delete_after" = ?2, "deleted_by" = ?3 WHERE "id" = ?4"#,
         update(ES_EVENTS)
             .set(HEADERS, val(b"[]".to_vec()))
             .set(DELETE_AFTER, val(100))
@@ -1381,12 +1535,24 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
             .where_(col(ID).eq(val("id")))
             .build(),
     );
-    for (shape, column) in [("source_id", SOURCE_ID), ("target_id", TARGET_ID)] {
+    for (shape, column, expected_e31) in [
+        (
+            "source_id",
+            SOURCE_ID,
+            r#"DELETE FROM "es_link_edges" WHERE "source_id" = ?1"#,
+        ),
+        (
+            "target_id",
+            TARGET_ID,
+            r#"DELETE FROM "es_link_edges" WHERE "target_id" = ?1"#,
+        ),
+    ] {
         cases.shape(
             "E31",
             "event_store.rs:1309",
             shape,
             &[Text],
+            expected_e31,
             delete_from(ES_LINK_EDGES)
                 .where_(col(column).eq(val("id")))
                 .build(),
@@ -1396,6 +1562,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E32",
         "event_store.rs:1320",
         &[Int, Int],
+        r#"SELECT "log_index", "bytes", "unstored_delete_after", "unstored_ranges" FROM "es_bundles" WHERE "unstored_delete_after" < ?1 ORDER BY "unstored_delete_after", "log_index" LIMIT ?2"#,
         select(BUNDLE_COLUMNS)
             .from(ES_BUNDLES)
             .where_(col(UNSTORED_DELETE_AFTER).lt(val(100)))
@@ -1407,6 +1574,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E33",
         "event_store.rs:1338",
         &[Blob, Int],
+        r#"UPDATE "es_bundles" SET "bytes" = ?1, "unstored_delete_after" = NULL, "unstored_ranges" = NULL WHERE "log_index" = ?2"#,
         update(ES_BUNDLES)
             .set(BYTES, val(vec![0u8; 4]))
             .set(UNSTORED_DELETE_AFTER, null())
@@ -1414,15 +1582,24 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
             .where_(col(LOG_INDEX).eq(val(1)))
             .build(),
     );
-    for (shape, table) in [
-        ("es_events", ES_EVENTS),
-        ("projection table", projection_table()),
+    for (shape, table, expected_e34) in [
+        (
+            "es_events",
+            ES_EVENTS,
+            r#"SELECT 1 FROM "es_events" WHERE "delete_after" < 1700000000000 LIMIT 1"#,
+        ),
+        (
+            "projection table",
+            projection_table(),
+            r#"SELECT 1 FROM "metrics.health_projections" WHERE "delete_after" < 1700000000000 LIMIT 1"#,
+        ),
     ] {
         cases.shape(
             "E34",
             "event_store.rs:1387",
             shape,
             &[],
+            expected_e34,
             select([int_literal(1)])
                 .from(table)
                 .where_(col(DELETE_AFTER).lt(int_literal(1_700_000_000_000)))
@@ -1434,6 +1611,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E35",
         "event_store.rs:1396",
         &[],
+        r#"SELECT 1 FROM "es_bundles" WHERE "unstored_delete_after" < 1700000000000 LIMIT 1"#,
         select([int_literal(1)])
             .from(ES_BUNDLES)
             .where_(col(UNSTORED_DELETE_AFTER).lt(int_literal(1_700_000_000_000)))
@@ -1444,6 +1622,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E36",
         "event_store.rs:1444",
         &[Int, Int, Text, Text, Text],
+        r#"INSERT INTO "es_evict_purges" ("log_index", "part", "request_id", "start_of_chain", "link_key") VALUES (?1, ?2, ?3, ?4, ?5)"#,
         insert_into(ES_EVICT_PURGES)
             .columns(PURGE_COLUMNS)
             .values([
@@ -1459,6 +1638,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E37",
         "event_store.rs:1476",
         &[],
+        r#"SELECT "log_index", "part", "request_id", "start_of_chain", "link_key" FROM "es_evict_purges" ORDER BY "log_index", "part""#,
         select(PURGE_COLUMNS)
             .from(ES_EVICT_PURGES)
             .order_by([LOG_INDEX, PART])
@@ -1468,6 +1648,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E38",
         "event_store.rs:1487",
         &[],
+        r#"SELECT "log_index", "part", "request_id", "start_of_chain", "link_key" FROM "es_evict_purges" ORDER BY "log_index", "part" LIMIT 1"#,
         select(PURGE_COLUMNS)
             .from(ES_EVICT_PURGES)
             .order_by([LOG_INDEX, PART])
@@ -1478,6 +1659,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E39",
         "event_store.rs:1506",
         &[Text],
+        r#"SELECT "log_index", "part", "request_id", "start_of_chain", "link_key" FROM "es_evict_purges" WHERE "request_id" = ?1 ORDER BY "log_index", "part" LIMIT 1"#,
         select(PURGE_COLUMNS)
             .from(ES_EVICT_PURGES)
             .where_(col(REQUEST_ID).eq(val("request")))
@@ -1489,6 +1671,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E40",
         "event_store.rs:1517",
         &[Int, Int],
+        r#"DELETE FROM "es_evict_purges" WHERE "log_index" = ?1 AND "part" = ?2"#,
         delete_from(ES_EVICT_PURGES)
             .where_(col(LOG_INDEX).eq(val(1)).and(col(PART).eq(val(0))))
             .build(),
@@ -1497,6 +1680,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E41",
         "event_store.rs:1526",
         &[],
+        r#"DELETE FROM "es_evict_purges""#,
         delete_from(ES_EVICT_PURGES).build(),
     );
     cases.run(
@@ -1506,6 +1690,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
             Int, Int, Text, Text, Int, Text, IntOrNull, IntOrNull, IntOrNull, IntOrNull, IntOrNull,
             IntOrNull, TextOrNull,
         ],
+        r#"INSERT INTO "es_ttl_recalcs" ("log_index", "part", "request_id", "topic", "as_projection", "mode", "ttl_millis", "tombstone_ttl_millis", "delete_after", "tombstone_purge_after", "cursor_log_index", "cursor_part", "cursor_id") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)"#,
         insert_into(ES_TTL_RECALCS)
             .columns(RECALC_COLUMNS)
             .values([
@@ -1531,6 +1716,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1720",
         "all, in order",
         &[],
+        r#"SELECT "log_index", "part", "request_id", "topic", "as_projection", "mode", "ttl_millis", "tombstone_ttl_millis", "delete_after", "tombstone_purge_after", "cursor_log_index", "cursor_part", "cursor_id" FROM "es_ttl_recalcs" ORDER BY "log_index", "part""#,
         recalcs().order_by([LOG_INDEX, PART]).build(),
     );
     cases.shape(
@@ -1538,6 +1724,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1725",
         "first",
         &[],
+        r#"SELECT "log_index", "part", "request_id", "topic", "as_projection", "mode", "ttl_millis", "tombstone_ttl_millis", "delete_after", "tombstone_purge_after", "cursor_log_index", "cursor_part", "cursor_id" FROM "es_ttl_recalcs" ORDER BY "log_index", "part" LIMIT 1"#,
         recalcs()
             .order_by([LOG_INDEX, PART])
             .limit(int_literal(1))
@@ -1548,6 +1735,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1730",
         "by key",
         &[Int, Int],
+        r#"SELECT "log_index", "part", "request_id", "topic", "as_projection", "mode", "ttl_millis", "tombstone_ttl_millis", "delete_after", "tombstone_purge_after", "cursor_log_index", "cursor_part", "cursor_id" FROM "es_ttl_recalcs" WHERE "log_index" = ?1 AND "part" = ?2"#,
         recalcs()
             .where_(col(LOG_INDEX).eq(val(1)).and(col(PART).eq(val(0))))
             .build(),
@@ -1562,6 +1750,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E44",
         "event_store.rs:1740",
         &[Int, Int, Int, Int],
+        r#"UPDATE "es_ttl_recalcs" SET "cursor_log_index" = ?1, "cursor_part" = ?2 WHERE "log_index" = ?3 AND "part" = ?4 AND "as_projection" = 0"#,
         update(ES_TTL_RECALCS)
             .set(CURSOR_LOG_INDEX, val(5))
             .set(CURSOR_PART, val(0))
@@ -1572,6 +1761,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E45",
         "event_store.rs:1758",
         &[Text, Int, Int],
+        r#"UPDATE "es_ttl_recalcs" SET "cursor_id" = ?1 WHERE "log_index" = ?2 AND "part" = ?3 AND "as_projection" = 1"#,
         update(ES_TTL_RECALCS)
             .set(CURSOR_ID, val("id"))
             .where_(recalc(1))
@@ -1581,6 +1771,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E46",
         "event_store.rs:1770",
         &[Int, Int],
+        r#"DELETE FROM "es_ttl_recalcs" WHERE "log_index" = ?1 AND "part" = ?2"#,
         delete_from(ES_TTL_RECALCS)
             .where_(col(LOG_INDEX).eq(val(1)).and(col(PART).eq(val(0))))
             .build(),
@@ -1589,13 +1780,18 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E47",
         "event_store.rs:1779",
         &[],
+        r#"DELETE FROM "es_ttl_recalcs""#,
         delete_from(ES_TTL_RECALCS).build(),
     );
+    // The original numbers the limit `?4` and the two values of the lower bound `?5` and `?6`.
+    // The builder numbers by first appearance, so the limit gets the last number. Every bind
+    // after the topic is an integer, so the list of types reads the same in both orders.
     cases.shape(
         "E48",
         "event_store.rs:1816",
         "no lower bound",
         &[Text, Int, Int, Int],
+        r#"SELECT "id", "log_index", "part", "headers", "ingested_at" FROM "es_events" WHERE "topic" = ?1 AND "deleted_by" IS NULL AND ("log_index" < ?2 OR ("log_index" = ?2 AND "part" < ?3)) ORDER BY "log_index", "part" LIMIT ?4"#,
         e48(None),
     );
     cases.shape(
@@ -1603,12 +1799,14 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "event_store.rs:1816",
         "lower bound",
         &[Text, Int, Int, Int, Int, Int],
+        r#"SELECT "id", "log_index", "part", "headers", "ingested_at" FROM "es_events" WHERE "topic" = ?1 AND "deleted_by" IS NULL AND ("log_index" < ?2 OR ("log_index" = ?2 AND "part" < ?3)) AND ("log_index" > ?4 OR ("log_index" = ?4 AND "part" > ?5)) ORDER BY "log_index", "part" LIMIT ?6"#,
         e48(Some((1, 0))),
     );
     cases.run(
         "E49",
         "event_store.rs:1852",
         &[IntOrNull, Text],
+        r#"UPDATE "es_events" SET "delete_after" = ?1 WHERE "id" = ?2"#,
         update(ES_EVENTS)
             .set(DELETE_AFTER, val(None::<i64>))
             .where_(col(ID).eq(val("id")))
@@ -1618,6 +1816,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E50",
         "event_store.rs:1862",
         &[Text, Text],
+        r#"INSERT OR REPLACE INTO "es_group_config" ("key", "value") VALUES (?1, ?2)"#,
         insert_into(ES_GROUP_CONFIG)
             .or_replace()
             .columns([KEY, VALUE])
@@ -1628,6 +1827,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E51",
         "event_store.rs:1871",
         &[Text],
+        r#"SELECT "value" FROM "es_group_config" WHERE "key" = ?1"#,
         select([VALUE])
             .from(ES_GROUP_CONFIG)
             .where_(col(KEY).eq(val("key")))
@@ -1637,18 +1837,21 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E52",
         "event_store.rs:1883",
         &[],
+        r#"SELECT "key", "value" FROM "es_group_config""#,
         select([KEY, VALUE]).from(ES_GROUP_CONFIG).build(),
     );
     cases.run(
         "E53",
         "event_store.rs:1894",
         &[],
+        r#"DELETE FROM "es_group_config""#,
         delete_from(ES_GROUP_CONFIG).build(),
     );
     cases.run(
         "E54",
         "event_store.rs:1919",
         &[Text, Text],
+        r#"WITH RECURSIVE "chain"("id") AS (SELECT ?1 UNION SELECT "e"."source_id" FROM "es_link_edges" AS "e" JOIN "chain" AS "c" ON "e"."target_id" = "c"."id" WHERE "e"."link_key" = ?2) SELECT count(*) FROM "es_events" WHERE "id" IN (SELECT "id" FROM "chain") AND "deleted_by" IS NULL"#,
         turso::with_recursive(Detached, chain())
             .select([count_all()])
             .from(ES_EVENTS)
@@ -1663,6 +1866,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E55",
         "event_store.rs:1964",
         &[Text, Text, Int],
+        r#"WITH RECURSIVE "chain"("id") AS (SELECT ?1 UNION SELECT "e"."source_id" FROM "es_link_edges" AS "e" JOIN "chain" AS "c" ON "e"."target_id" = "c"."id" WHERE "e"."link_key" = ?2) SELECT "log_index", "part_start", "part_end" FROM "es_events" WHERE "id" IN (SELECT "id" FROM "es_events" WHERE "id" IN (SELECT "id" FROM "chain") AND "deleted_by" IS NULL ORDER BY "log_index" DESC, "part" DESC LIMIT ?3)"#,
         turso::with_recursive(Detached, chain.clone())
             .select([LOG_INDEX, PART_START, PART_END])
             .from(ES_EVENTS)
@@ -1673,6 +1877,7 @@ fn event_store_e26_to_e56(cases: &mut Cases) {
         "E56",
         "event_store.rs:1972",
         &[Text, Text, Int],
+        r#"WITH RECURSIVE "chain"("id") AS (SELECT ?1 UNION SELECT "e"."source_id" FROM "es_link_edges" AS "e" JOIN "chain" AS "c" ON "e"."target_id" = "c"."id" WHERE "e"."link_key" = ?2) DELETE FROM "es_events" WHERE "id" IN (SELECT "id" FROM "es_events" WHERE "id" IN (SELECT "id" FROM "chain") AND "deleted_by" IS NULL ORDER BY "log_index" DESC, "part" DESC LIMIT ?3)"#,
         turso::with_recursive(Detached, chain)
             .delete()
             .from(ES_EVENTS)
@@ -1689,12 +1894,14 @@ fn projection(cases: &mut Cases) {
         "projection.rs:242",
         "",
         &[],
+        r#"DROP TABLE IF EXISTS "metrics.health_projections""#,
         turso::drop_table(Detached, &table).if_exists().build(),
     );
     cases.run(
         "P4",
         "projection.rs:262",
         &ROW_BINDS,
+        r#"INSERT OR REPLACE INTO "metrics.health_projections" ("id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)"#,
         insert_into(&table)
             .or_replace()
             .columns(ROW_COLUMNS)
@@ -1715,6 +1922,7 @@ fn projection(cases: &mut Cases) {
         "P5",
         "projection.rs:327",
         &ROW_BINDS,
+        r#"INSERT INTO "metrics.health_projections" ("id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) ON CONFLICT ("id") DO UPDATE SET "source_index" = excluded."source_index", "headers" = excluded."headers", "body" = excluded."body", "delete_after" = excluded."delete_after", "deleted_by" = excluded."deleted_by", "upserted_at" = excluded."upserted_at", "upserted_log_index" = excluded."upserted_log_index", "upserted_part" = excluded."upserted_part" WHERE excluded."source_index" > "metrics.health_projections"."source_index" RETURNING "id""#,
         upsert
             .where_(excluded(SOURCE_INDEX).gt(table.col(SOURCE_INDEX)))
             .returning([ID])
@@ -1724,6 +1932,7 @@ fn projection(cases: &mut Cases) {
         "P6",
         "projection.rs:362",
         &[Text, Int],
+        r#"DELETE FROM "metrics.health_projections" WHERE "id" = ?1 AND "source_index" < ?2"#,
         delete_from(&table)
             .where_(col(ID).eq(val("id")).and(col(SOURCE_INDEX).lt(val(7))))
             .build(),
@@ -1732,6 +1941,7 @@ fn projection(cases: &mut Cases) {
         "P7",
         "projection.rs:368",
         &[Text],
+        r#"SELECT 1 FROM "metrics.health_projections" WHERE "id" = ?1"#,
         select([int_literal(1)])
             .from(&table)
             .where_(col(ID).eq(val("id")))
@@ -1742,18 +1952,31 @@ fn projection(cases: &mut Cases) {
         "P8",
         "projection.rs:445",
         &[],
+        r#"SELECT "id", "source_index" FROM "metrics.health_projections" WHERE "id" IN (SELECT "id" FROM "metrics.health_projections" WHERE "delete_after" < 1700000000000 ORDER BY "delete_after", "id" LIMIT 500) AND "deleted_by" IS NULL ORDER BY "delete_after", "id""#,
         select([ID, SOURCE_INDEX])
             .from(&table)
             .where_(col(ID).in_(doomed.clone()).and(col(DELETED_BY).is_null()))
             .order_by([DELETE_AFTER, ID])
             .build(),
     );
-    for (shape, keeps_tombstones) in [("every doomed row", false), ("tombstones only", true)] {
+    for (shape, keeps_tombstones, expected_p9) in [
+        (
+            "every doomed row",
+            false,
+            r#"DELETE FROM "metrics.health_projections" WHERE "id" IN (SELECT "id" FROM "metrics.health_projections" WHERE "delete_after" < 1700000000000 ORDER BY "delete_after", "id" LIMIT 500)"#,
+        ),
+        (
+            "tombstones only",
+            true,
+            r#"DELETE FROM "metrics.health_projections" WHERE "id" IN (SELECT "id" FROM "metrics.health_projections" WHERE "delete_after" < 1700000000000 ORDER BY "delete_after", "id" LIMIT 500) AND NOT ("deleted_by" IS NULL)"#,
+        ),
+    ] {
         cases.shape(
             "P9",
             "projection.rs:461",
             shape,
             &[],
+            expected_p9,
             delete_from(&table)
                 .where_(
                     col(ID)
@@ -1763,24 +1986,30 @@ fn projection(cases: &mut Cases) {
                 .build(),
         );
     }
+    // The original numbers the limit `?1`, although it comes last in the text, and the id `?4`.
+    // The builder numbers by first appearance: the two position values, then the id if there
+    // is one, then the limit.
     cases.shape(
         "P10",
         "projection.rs:533",
         "live rows",
         &[Int, Int, Int],
+        r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE ("upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2)) AND "deleted_by" IS NULL ORDER BY "id" LIMIT ?3"#,
         p10(false, None),
     );
     cases.shape(
         "P10",
         "projection.rs:533",
         "tombstones, after an id",
-        &[Int, Int, Int, Text],
+        &[Int, Int, Text, Int],
+        r#"SELECT "id", "upserted_at", "deleted_by" FROM "metrics.health_projections" WHERE ("upserted_log_index" < ?1 OR ("upserted_log_index" = ?1 AND "upserted_part" < ?2)) AND NOT ("deleted_by" IS NULL) AND "id" > ?3 ORDER BY "id" LIMIT ?4"#,
         p10(true, Some("id")),
     );
     cases.run(
         "P11",
         "projection.rs:573",
         &[IntOrNull, Text],
+        r#"UPDATE "metrics.health_projections" SET "delete_after" = ?1 WHERE "id" = ?2"#,
         update(&table)
             .set(DELETE_AFTER, val(Some(100)))
             .where_(col(ID).eq(val("id")))
@@ -1790,23 +2019,28 @@ fn projection(cases: &mut Cases) {
         "P12",
         "projection.rs:635",
         &[Text],
+        r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "id" = ?1 AND "deleted_by" IS NULL"#,
         select(ROW_COLUMNS)
             .from(&table)
             .where_(col(ID).eq(val("id")).and(col(DELETED_BY).is_null()))
             .build(),
     );
+    // The original numbers the limit `?1` and the id `?2`. In the builder's order the id, if
+    // there is one, comes before the limit.
     cases.shape(
         "P13",
         "projection.rs:685",
         "no WHERE",
         &[Int],
+        r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" ORDER BY "id" LIMIT ?1"#,
         p13(None, false),
     );
     cases.shape(
         "P13",
         "projection.rs:685",
         "after an id",
-        &[Int, Text],
+        &[Text, Int],
+        r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "id" > ?1 ORDER BY "id" LIMIT ?2"#,
         p13(Some("id"), false),
     );
     cases.shape(
@@ -1814,19 +2048,22 @@ fn projection(cases: &mut Cases) {
         "projection.rs:685",
         "live rows",
         &[Int],
+        r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "deleted_by" IS NULL ORDER BY "id" LIMIT ?1"#,
         p13(None, true),
     );
     cases.shape(
         "P13",
         "projection.rs:685",
         "live rows after an id",
-        &[Int, Text],
+        &[Text, Int],
+        r#"SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "metrics.health_projections" WHERE "id" > ?1 AND "deleted_by" IS NULL ORDER BY "id" LIMIT ?2"#,
         p13(Some("id"), true),
     );
     cases.run(
         "P14",
         "projection.rs:706",
         &[],
+        r#"SELECT count(*) FROM "metrics.health_projections" WHERE "deleted_by" IS NULL"#,
         select([count_all()])
             .from(&table)
             .where_(col(DELETED_BY).is_null())
@@ -1844,6 +2081,7 @@ fn projection(cases: &mut Cases) {
         "P16",
         "projection.rs:750",
         &staged_binds,
+        r#"INSERT OR REPLACE INTO "es_checkpoint_projection_staging" ("projection_type", "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part") VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)"#,
         insert_into(ES_CHECKPOINT_PROJECTION_STAGING)
             .or_replace()
             .columns(staged_columns)
@@ -1854,13 +2092,21 @@ fn projection(cases: &mut Cases) {
         "P17",
         "projection.rs:777",
         &[],
+        r#"DELETE FROM "es_checkpoint_projection_staging""#,
         delete_from(ES_CHECKPOINT_PROJECTION_STAGING).build(),
     );
-    cases.run("P18", "projection.rs:787", &[], delete_from(&table).build());
+    cases.run(
+        "P18",
+        "projection.rs:787",
+        &[],
+        r#"DELETE FROM "metrics.health_projections""#,
+        delete_from(&table).build(),
+    );
     cases.run(
         "P19",
         "projection.rs:792",
         &[Text],
+        r#"INSERT INTO "metrics.health_projections" ("id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part") SELECT "id", "source_index", "headers", "body", "delete_after", "deleted_by", "upserted_at", "upserted_log_index", "upserted_part" FROM "es_checkpoint_projection_staging" WHERE "projection_type" = ?1"#,
         insert_into(&table)
             .columns(ROW_COLUMNS)
             .select(
@@ -1898,8 +2144,14 @@ fn the_cases_cover_the_106_statements_of_the_inventory() {
     );
 }
 
+/// The words that a statement of the builder can start with. None of them starts transaction
+/// control.
+const FIRST_WORDS: [&str; 7] = [
+    "SELECT", "WITH", "INSERT", "UPDATE", "DELETE", "CREATE", "DROP",
+];
+
 #[test]
-fn every_statement_prepares_on_turso_with_the_binds_of_the_original() {
+fn every_statement_renders_its_expected_text_and_prepares_on_turso_with_its_binds() {
     let conn = Conn::open_in_memory();
     let mut cases = cases();
     // A stable sort: the schema first and the `DROP TABLE` last.
@@ -1912,29 +2164,44 @@ fn every_statement_prepares_on_turso_with_the_binds_of_the_original() {
     for case in cases {
         let label = format!("{} ({}) {}", case.id, case.cite, case.shape);
         let sql = case.built.sql().to_owned();
-        println!("{label}\n    {sql}");
 
+        assert_eq!(sql, case.expected, "{label}: the rendered text");
+
+        let first_word = sql.split(' ').next().unwrap_or_default();
         assert!(
-            binds_match(&case.binds, case.built.params()),
-            "{label}: the original binds {:?}, the statement carries {:?}\n{sql}",
+            FIRST_WORDS.contains(&first_word),
+            "{label}: the statement starts with {first_word:?}\n{sql}"
+        );
+        assert!(!sql.contains(';'), "{label}: the text has a `;`\n{sql}");
+
+        let params = case.built.params();
+        assert!(
+            case.binds.len() == params.len()
+                && case
+                    .binds
+                    .iter()
+                    .zip(params)
+                    .all(|(ty, value)| ty.accepts(value)),
+            "{label}: the binds are {:?} in the builder's order, the statement carries {params:?}\n{sql}",
             case.binds,
-            case.built.params(),
         );
 
         let run = case.how != How::PrepareOnly;
         let outcome = match case.built {
-            Built::Rows(statement) => {
-                placeholders(statement.clone(), &conn).and_then(|()| match run {
-                    true => statement.prepare(&conn)?.query(|_row| Ok(())),
-                    false => Ok(()),
-                })
-            }
-            Built::NoRows(statement) => {
-                placeholders(statement.clone(), &conn).and_then(|()| match run {
-                    true => statement.prepare(&conn)?.execute(),
-                    false => Ok(()),
-                })
-            }
+            Built::Rows(statement) => placeholders(statement.clone(), &conn).and_then(|()| {
+                if run {
+                    statement.prepare(&conn)?.query(|_row| Ok(()))
+                } else {
+                    Ok(())
+                }
+            }),
+            Built::NoRows(statement) => placeholders(statement.clone(), &conn).and_then(|()| {
+                if run {
+                    statement.prepare(&conn)?.execute()
+                } else {
+                    Ok(())
+                }
+            }),
         };
         if let Err(e) = outcome {
             panic!("{label} failed on turso: {e}\n{sql}");
@@ -1950,10 +2217,11 @@ fn placeholders<R: RowMode>(statement: Statement<Turso, R>, conn: &Conn) -> Resu
     Ok(())
 }
 
-/// Question 11 of the issue: a layout probe must fail to prepare on a db with an older layout.
+/// event-sorcerer prepares a `SELECT ... LIMIT 0` to find out whether a table has the columns
+/// of the current layout, so the statement must fail to prepare on a db with an older layout.
 /// The builder quotes every name, and turso by default reads a quoted name that matches no
-/// column as a string, so a probe for a missing column prepares. The host has to switch that
-/// reading off on its connection, as `Conn::open_in_memory` does.
+/// column as a string, so such a statement prepares even when a column is missing. The host
+/// has to switch that reading off on its connection, as `Conn::open_in_memory` does.
 #[test]
 fn a_probe_for_a_missing_column_fails_only_with_double_quoted_strings_off() {
     let conn = Conn::open_in_memory();

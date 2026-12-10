@@ -11,8 +11,9 @@ use crate::value::Value;
 /// implementation cannot be handed text that did not come from a builder.
 pub trait Connection {
     /// The dialect of the database behind this connection. It decides which builders the
-    /// connection can start: the entry points in [`turso`](crate::turso) need a connection
-    /// whose dialect is [`Turso`](crate::Turso).
+    /// connection can start: the entry points in [`turso`](crate::turso) take a connection
+    /// only if its dialect is [`Turso`](crate::Turso). They also take [`Detached`], which is
+    /// no connection; the dialect is then checked when the statement is prepared.
     type Dialect: Dialect;
 
     /// The error type of the host's driver.

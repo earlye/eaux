@@ -1,7 +1,9 @@
 /// A value that a statement binds to one of its parameters.
 ///
 /// The host converts it to the type of its database driver. The conversion can move the
-/// `String` or the `Vec<u8>` out of the variant, so a large blob is never copied.
+/// `String` or the `Vec<u8>` out of the variant. The builder copies a value only when the
+/// caller still holds a clone of its [`Param`](crate::Param), or of a fragment that contains
+/// it, at the time the statement is finished.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Null,

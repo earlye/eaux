@@ -100,13 +100,6 @@ impl<D, C, S: CanReturn> Delete<D, C, S> {
 
 terminals!(Delete);
 
-pub(crate) fn render_returning(out: &mut Renderer, returning: &[Expr]) {
-    if !returning.is_empty() {
-        out.push(" RETURNING ");
-        out.exprs(returning);
-    }
-}
-
 impl Render for DeleteAst {
     fn render(&self, out: &mut Renderer) {
         if let Some(with) = &self.with {
@@ -114,10 +107,7 @@ impl Render for DeleteAst {
         }
         out.push("DELETE FROM ");
         out.ident(&self.table);
-        if let Some(filter) = &self.filter {
-            out.push(" WHERE ");
-            out.expr(filter);
-        }
-        render_returning(out, &self.returning);
+        out.where_clause(self.filter.as_ref());
+        out.returning(&self.returning);
     }
 }

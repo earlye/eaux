@@ -1,10 +1,8 @@
 # eaux-sql-builder: a typed SQL builder whose statements are valid by construction
 
 **This file is a handoff.** It was written in `github.com/earlye/event-sorcerer`
-and is meant to be copied to `github.com/earlye/eaux` as
-`issues/issue-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-eaux-sql-builder.md`,
-together with its statement list,
-`issues/attachments/01a0da47-1f2d1b0ec806-sql-inventory.md`. The work
+and copied here, to `github.com/earlye/eaux`, together with its statement
+list, `issues/attachments/01a0da47-1f2d1b0ec806-sql-inventory.md`. The work
 happens in eaux. Nothing in event-sorcerer changes in this phase.
 
 Every citation of the form `path:line@d363bf9` in this file and in the

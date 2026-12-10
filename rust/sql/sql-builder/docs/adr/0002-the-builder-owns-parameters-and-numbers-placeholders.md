@@ -2,9 +2,13 @@
 
 Status: accepted, 2026-12-10
 
-The user decided that the builder owns parameters. The rest adopts the
-recommendation for open questions 3, 6 and 7 of the `typed-sql-builder`
-handoff issue. The user did not decide those individually.
+The maintainer decided that the builder owns parameters. The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left three things open: how a
+fragment is shared between statements, how placeholders are written, and
+which values are written into the text. The rest of this record adopts the
+issue's recommendations for them. The maintainer did not decide those
+individually.
 
 ## Context
 

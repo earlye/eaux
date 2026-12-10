@@ -1,6 +1,5 @@
 use std::marker::PhantomData;
 
-use crate::delete::render_returning;
 use crate::expr::Expr;
 use crate::ident::Ident;
 use crate::render::{Render, Renderer};
@@ -93,24 +92,13 @@ impl<D, C, S: CanReturn> Update<D, C, S> {
 
 terminals!(Update);
 
-pub(crate) fn render_sets(out: &mut Renderer, sets: &[(Ident, Expr)]) {
-    out.list(sets, |out, (column, value)| {
-        out.ident(column);
-        out.push(" = ");
-        out.expr(value);
-    });
-}
-
 impl Render for UpdateAst {
     fn render(&self, out: &mut Renderer) {
         out.push("UPDATE ");
         out.ident(&self.table);
         out.push(" SET ");
-        render_sets(out, &self.sets);
-        if let Some(filter) = &self.filter {
-            out.push(" WHERE ");
-            out.expr(filter);
-        }
-        render_returning(out, &self.returning);
+        out.sets(&self.sets);
+        out.where_clause(self.filter.as_ref());
+        out.returning(&self.returning);
     }
 }

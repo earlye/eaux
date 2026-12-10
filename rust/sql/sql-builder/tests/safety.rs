@@ -1,6 +1,7 @@
-//! Acceptance criterion 4, for the part that a test can show: text that a caller supplies stays
-//! inside its quotes, so it cannot end the statement, start a second one, or become transaction
-//! control. The README argues the rest: the crate has no API that takes SQL text.
+//! No API of the crate yields transaction control or two statements in one. These tests show
+//! the part of that claim that a test can show: text that a caller supplies stays inside its
+//! quotes, so it cannot end the statement, start a second one, or become transaction control.
+//! The README argues the rest: the crate has no API that takes SQL text.
 
 mod support;
 
@@ -72,6 +73,25 @@ fn hostile_text_in_a_literal_stays_a_string() -> Result<(), LimboError> {
             .where_(col(K).eq(text_literal(hostile)))
             .execute()?;
     }
+    Ok(())
+}
+
+/// A text literal with a NUL byte is written as it is. A driver may end the text of the
+/// statement at the NUL byte, which leaves the quote open, so the statement fails to prepare.
+/// A driver that reads past the NUL byte runs one `DELETE` that matches no row. Either way the
+/// text after the NUL byte does not run as a statement of its own.
+#[test]
+fn a_nul_byte_in_a_literal_does_not_start_a_second_statement() -> Result<(), LimboError> {
+    let conn = table_with_two_rows()?;
+    let outcome = conn
+        .delete()
+        .from(T)
+        .where_(col(K).eq(text_literal("x\0'; DELETE FROM t; --")))
+        .execute();
+    if let Err(e) = &outcome {
+        println!("turso refused the statement: {e}");
+    }
+    assert_eq!(rows(&conn, &T)?, 2);
     Ok(())
 }
 

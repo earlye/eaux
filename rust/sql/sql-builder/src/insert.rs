@@ -1,6 +1,5 @@
 use std::marker::PhantomData;
 
-use crate::delete::render_returning;
 use crate::dialect::Turso;
 use crate::expr::Expr;
 use crate::ident::Ident;
@@ -10,7 +9,6 @@ use crate::state::insert::{
     CanResolve, CanReturn, Resolved, Returning, Sourced, UpsertFiltered, Upserting,
 };
 use crate::statement::{non_empty, terminals};
-use crate::update::render_sets;
 
 /// An `INSERT` that waits for its column list.
 #[derive(Debug, Clone)]
@@ -110,6 +108,10 @@ impl<D, C, const N: usize> InsertColumns<D, C, N> {
 
     /// Inserts the rows that `query` returns. The compiler does not check that the query
     /// returns `N` columns; the database does, when it prepares the statement.
+    ///
+    /// If the statement also gets an `ON CONFLICT`, and the query ends in its `FROM` clause
+    /// (it has no `WHERE`, no `ORDER BY` and no `LIMIT`), the builder writes `WHERE true` after
+    /// the query. Without it a parser reads the `ON` as the start of a join condition.
     pub fn select(self, query: impl Into<Query>) -> Insert<D, C, Sourced> {
         self.source(InsertSource::Query(Box::new(query.into().0)))
     }
@@ -204,18 +206,20 @@ impl<D, C> OnConflict<D, C> {
 impl<D, C> Insert<D, C, Upserting> {
     /// Adds `column = value` to the `SET` list of the `DO UPDATE`.
     pub fn set(mut self, column: impl Into<Ident>, value: impl Into<Expr>) -> Self {
-        if let Some((_, ConflictAction::Update { sets, .. })) = &mut self.ast.conflict {
-            sets.push((column.into(), value.into()));
-        }
+        let Some((_, ConflictAction::Update { sets, .. })) = &mut self.ast.conflict else {
+            unreachable!("only `do_update_set` makes the state `Upserting`");
+        };
+        sets.push((column.into(), value.into()));
         self
     }
 
     /// `WHERE condition` on the `DO UPDATE`: a row that conflicts is updated only if the
     /// condition holds.
     pub fn where_(mut self, condition: impl Into<Expr>) -> Insert<D, C, UpsertFiltered> {
-        if let Some((_, ConflictAction::Update { filter, .. })) = &mut self.ast.conflict {
-            *filter = Some(condition.into());
-        }
+        let Some((_, ConflictAction::Update { filter, .. })) = &mut self.ast.conflict else {
+            unreachable!("only `do_update_set` makes the state `Upserting`");
+        };
+        *filter = Some(condition.into());
         self.state()
     }
 }
@@ -251,7 +255,15 @@ impl Render for InsertAst {
                 out.exprs(values);
                 out.push(")");
             }
-            InsertSource::Query(query) => query.render(out),
+            InsertSource::Query(query) => {
+                query.render(out);
+                // After a select that ends in its `FROM` clause, a parser reads the `ON` of
+                // `ON CONFLICT` as the start of a join condition. SQLite's documentation asks
+                // for a `WHERE` clause in that place, even if it is only `WHERE true`.
+                if self.conflict.is_some() && query.ends_in_from() {
+                    out.push(" WHERE true");
+                }
+            }
         }
         if let Some((target, action)) = &self.conflict {
             out.push(" ON CONFLICT (");
@@ -260,14 +272,11 @@ impl Render for InsertAst {
                 ConflictAction::Nothing => out.push(") DO NOTHING"),
                 ConflictAction::Update { sets, filter } => {
                     out.push(") DO UPDATE SET ");
-                    render_sets(out, sets);
-                    if let Some(filter) = filter {
-                        out.push(" WHERE ");
-                        out.expr(filter);
-                    }
+                    out.sets(sets);
+                    out.where_clause(filter.as_ref());
                 }
             }
         }
-        render_returning(out, &self.returning);
+        out.returning(&self.returning);
     }
 }

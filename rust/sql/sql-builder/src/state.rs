@@ -58,6 +58,16 @@ pub mod select {
         Limited => Rows,
     }
 
+    /// The select has no `WITH` clause in front. This is the fourth type parameter of a
+    /// [`Select`](crate::Select) that an entry point `select` starts.
+    #[derive(Debug, Clone, Copy)]
+    pub struct NoWith;
+
+    /// The select has a `WITH` clause in front, because [`With::select`](crate::With::select)
+    /// started it. Such a select cannot be the right-hand side of a `UNION`.
+    #[derive(Debug, Clone, Copy)]
+    pub struct HasWith;
+
     /// A state that can take a `UNION`, and that can be the right side of one.
     pub trait CanUnion: super::sealed::Sealed {}
     impl CanUnion for Projected {}

@@ -2,8 +2,12 @@
 
 Status: accepted, 2026-12-10
 
-This adopts the recommendation for open questions 1 and 2 of the
-`typed-sql-builder` handoff issue. The user did not decide it individually.
+The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left open how much the compiler
+checks, and how a statement is built when its shape is decided at run time.
+This adopts the issue's recommendations for both. The maintainer did not
+decide them individually.
 
 ## Context
 
@@ -20,6 +24,11 @@ Each builder type has a state as its last type parameter. The state records
 which clauses the statement has, and the methods for the next clauses exist
 only in the states that allow them. A builder is a statement, with `build`,
 `prepare`, `execute` or `query`, only in a state that is a whole statement.
+
+A select has one more type parameter, which records whether it has a `WITH`
+clause in front. `union` takes as its right-hand side only a select without
+one, because the builder would have to drop that `WITH` clause, and the
+union could then name a common table expression that it does not define.
 
 Lists whose length is fixed in the source are arrays. An insert's columns
 and values are two arrays of the same length `N`, and an empty array fails

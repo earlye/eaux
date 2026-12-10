@@ -60,7 +60,8 @@ macro_rules! entry_points {
             $crate::DropTable::new(conn, name)
         }
 
-        pub type Select<C, S> = $crate::Select<$dialect, C, S>;
+        pub type Select<C, S, W = $crate::state::select::NoWith> =
+            $crate::Select<$dialect, C, S, W>;
         pub type With<C> = $crate::With<$dialect, C>;
         pub type InsertStart<C> = $crate::InsertStart<$dialect, C>;
         pub type InsertColumns<C, const N: usize> = $crate::InsertColumns<$dialect, C, N>;

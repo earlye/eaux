@@ -1,7 +1,11 @@
-//! Acceptance criterion 5: a host connection with the shape of event-sorcerer's `Conn` and
-//! `Prepared<'c>` implements the crate's connection trait, and the calling style
+//! A host connection with the shape of event-sorcerer's `Conn` and `Prepared<'c>` implements
+//! the crate's connection trait, and the calling style
 //! `tx.delete().from(..).where_(..).execute()` compiles and runs through the host's extension
 //! trait.
+//!
+//! That a prepared statement borrows the connection is shown by a pair of doctests on
+//! `PreparedStatement`: the same code compiles without `drop(conn)` and does not compile with
+//! it.
 
 mod support;
 
@@ -36,6 +40,18 @@ fn count(tx: &Tx<'_>) -> Result<i64, LimboError> {
     Ok(found)
 }
 
+fn value_of(tx: &Tx<'_>, k: i64) -> Result<Vec<String>, LimboError> {
+    let mut found = Vec::new();
+    tx.select([V])
+        .from(T)
+        .where_(col(K).eq(val(k)))
+        .query(|row| {
+            found.push(row.get::<String>(0)?);
+            Ok(())
+        })?;
+    Ok(found)
+}
+
 #[test]
 fn the_calling_style_runs_through_a_guard() -> Result<(), LimboError> {
     let db = Mutex::new(Conn::open_in_memory());
@@ -66,12 +82,19 @@ fn the_calling_style_runs_through_a_guard() -> Result<(), LimboError> {
         .set(V, val("z"))
         .where_(col(K).eq(val(3)))
         .execute()?;
+    assert_eq!(value_of(&tx, 3)?, ["z"]);
+    assert_eq!(value_of(&tx, 1)?, ["a"]);
+
     tx.drop_table(T).if_exists().execute()?;
+    assert!(
+        tx.select([K]).from(T).prepare().is_err(),
+        "a select from the dropped table should fail to prepare"
+    );
     Ok(())
 }
 
 #[test]
-fn prepare_returns_the_parameters_and_borrows_the_connection() -> Result<(), LimboError> {
+fn prepare_returns_the_parameters_and_runs_later() -> Result<(), LimboError> {
     let db = Mutex::new(Conn::open_in_memory());
     let tx = Tx(db.lock().unwrap());
     tx.create_table(T)
@@ -79,8 +102,6 @@ fn prepare_returns_the_parameters_and_borrows_the_connection() -> Result<(), Lim
         .column(Column::new(V, ColumnType::Blob))
         .execute()?;
 
-    // The prepared statement borrows `tx`. `drop(tx)` before its last use would not compile,
-    // which is what keeps a prepared statement from outliving the guard.
     let prepared = tx
         .insert_into(T)
         .columns([K, V])

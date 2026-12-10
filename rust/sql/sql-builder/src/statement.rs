@@ -79,6 +79,61 @@ impl<D: Dialect, R: RowMode> Statement<D, R> {
 }
 
 /// A statement that the host's connection has prepared, with the values that it will bind.
+///
+/// It holds the host's [`Connection::Prepared`], which may borrow the connection. Here the
+/// host's prepared statement holds a reference to the connection:
+///
+/// ```
+/// # use std::num::NonZeroUsize;
+/// # use eaux_sql_builder::{Common, Connection, Prepared, Sql, Value};
+/// # struct Conn;
+/// # struct Stmt<'c>(&'c Conn);
+/// # impl Connection for Conn {
+/// #     type Dialect = Common;
+/// #     type Error = ();
+/// #     type Prepared<'c> = Stmt<'c>;
+/// #     fn prepare<'c>(&'c self, _: &Sql) -> Result<Stmt<'c>, ()> { Ok(Stmt(self)) }
+/// # }
+/// # impl Prepared for Stmt<'_> {
+/// #     type Error = ();
+/// #     type Row = ();
+/// #     fn bind(&mut self, _: NonZeroUsize, _: Value) -> Result<(), ()> { Ok(()) }
+/// #     fn run(&mut self) -> Result<(), ()> { Ok(()) }
+/// #     fn run_with_rows(&mut self, _: impl FnMut(&()) -> Result<(), ()>) -> Result<(), ()> { Ok(()) }
+/// # }
+/// use eaux_sql_builder::{common, ident};
+/// let conn = Conn; // `Conn::Prepared<'c>` holds a `&'c Conn`
+/// let prepared = common::delete(&conn).from(ident!("t")).prepare().unwrap();
+/// prepared.execute().unwrap();
+/// ```
+///
+/// So the connection cannot be dropped, or a guard around it released, while the prepared
+/// statement is still in use. This does not compile:
+///
+/// ```compile_fail
+/// # use std::num::NonZeroUsize;
+/// # use eaux_sql_builder::{Common, Connection, Prepared, Sql, Value};
+/// # struct Conn;
+/// # struct Stmt<'c>(&'c Conn);
+/// # impl Connection for Conn {
+/// #     type Dialect = Common;
+/// #     type Error = ();
+/// #     type Prepared<'c> = Stmt<'c>;
+/// #     fn prepare<'c>(&'c self, _: &Sql) -> Result<Stmt<'c>, ()> { Ok(Stmt(self)) }
+/// # }
+/// # impl Prepared for Stmt<'_> {
+/// #     type Error = ();
+/// #     type Row = ();
+/// #     fn bind(&mut self, _: NonZeroUsize, _: Value) -> Result<(), ()> { Ok(()) }
+/// #     fn run(&mut self) -> Result<(), ()> { Ok(()) }
+/// #     fn run_with_rows(&mut self, _: impl FnMut(&()) -> Result<(), ()>) -> Result<(), ()> { Ok(()) }
+/// # }
+/// use eaux_sql_builder::{common, ident};
+/// let conn = Conn; // `Conn::Prepared<'c>` holds a `&'c Conn`
+/// let prepared = common::delete(&conn).from(ident!("t")).prepare().unwrap();
+/// drop(conn);
+/// prepared.execute().unwrap();
+/// ```
 pub struct PreparedStatement<'c, C: Connection + 'c, R> {
     inner: C::Prepared<'c>,
     params: Vec<Value>,
@@ -129,15 +184,15 @@ pub(crate) const fn non_empty<const N: usize>() {
 
 /// The methods that end a builder whose last type parameter is its state.
 macro_rules! terminals {
-    ($builder:ident) => {
-        impl<D: $crate::Dialect, C, S: $crate::state::Complete> $builder<D, C, S> {
+    ($builder:ident $(, $extra:ident)*) => {
+        impl<D: $crate::Dialect, C, S: $crate::state::Complete $(, $extra)*> $builder<D, C, S $(, $extra)*> {
             /// Finishes the statement without a connection.
             pub fn build(self) -> $crate::Statement<D, S::Rows> {
                 $crate::Statement::render(self.ast)
             }
         }
 
-        impl<D: $crate::Dialect, S: $crate::state::Complete> $builder<D, $crate::Detached, S> {
+        impl<D: $crate::Dialect, S: $crate::state::Complete $(, $extra)*> $builder<D, $crate::Detached, S $(, $extra)*> {
             /// Finishes the statement and prepares it on `conn`.
             pub fn prepare<C>(
                 self,
@@ -151,7 +206,7 @@ macro_rules! terminals {
             }
         }
 
-        impl<'c, D: $crate::Dialect, C, S: $crate::state::Complete> $builder<D, &'c C, S>
+        impl<'c, D: $crate::Dialect, C, S: $crate::state::Complete $(, $extra)*> $builder<D, &'c C, S $(, $extra)*>
         where
             C: $crate::Connection,
             C::Dialect: $crate::Accepts<D>,
@@ -163,7 +218,7 @@ macro_rules! terminals {
             }
         }
 
-        impl<'c, D: $crate::Dialect, C, S> $builder<D, &'c C, S>
+        impl<'c, D: $crate::Dialect, C, S $(, $extra)*> $builder<D, &'c C, S $(, $extra)*>
         where
             C: $crate::Connection,
             C::Dialect: $crate::Accepts<D>,
@@ -175,7 +230,7 @@ macro_rules! terminals {
             }
         }
 
-        impl<'c, D: $crate::Dialect, C, S> $builder<D, &'c C, S>
+        impl<'c, D: $crate::Dialect, C, S $(, $extra)*> $builder<D, &'c C, S $(, $extra)*>
         where
             C: $crate::Connection,
             C::Dialect: $crate::Accepts<D>,

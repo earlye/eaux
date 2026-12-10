@@ -2,9 +2,11 @@
 
 Status: accepted, 2026-12-10
 
-The user decided that identifiers are a newtype. The rules adopt the
-recommendation for open question 4 of the `typed-sql-builder` handoff issue.
-The user did not decide them individually.
+The maintainer decided that identifiers are a newtype. The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left the rules of that type open.
+The rules below adopt the issue's recommendation. The maintainer did not
+decide them individually.
 
 ## Decision
 
@@ -30,7 +32,8 @@ common table expression.
   does, will treat a quoted name as case-sensitive.
 - On turso, a quoted name that matches no column is read as a string literal
   unless the host calls `set_dqs_dml(false)` on the connection. With the
-  default, a layout probe such as `SELECT "missing" FROM "t" LIMIT 0`
-  prepares, and so does not detect an older layout. The README says so, and
+  default, a statement that a host prepares to find out whether a column
+  exists, such as `SELECT "missing" FROM "t" LIMIT 0`, prepares although the
+  column is missing, and so does not tell the host. The README says so, and
   `tests/inventory.rs` has a test for both settings. The host must switch
   the setting off; this crate cannot, because it does not see the driver.

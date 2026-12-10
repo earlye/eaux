@@ -14,7 +14,7 @@ traits for its own connection and prepared statement, and the builder runs
 statements through them.
 
 The crate is pre-release. It is versioned `0.0.1-alpha.n` while the design
-settles. This phase covers the SQL that turso accepts, to the extent that
+settles. So far it covers the SQL that turso accepts, to the extent that
 [event-sorcerer](https://github.com/earlye/event-sorcerer) uses it. A
 postgres builder is planned.
 
@@ -162,12 +162,16 @@ names against a schema.
   after a `LIMIT`.
 - `.columns([a, b]).values([x])` does not compile: the two arrays must have
   the same length.
-- An empty list passed as an array (`select([])`, `order_by([])`) does not
-  compile.
+- An empty list passed as an array (`select([])`, `order_by([])`) fails the
+  build. `cargo build` and `cargo test` report it; `cargo check` does not,
+  because the check runs only when code is generated.
 - `execute` exists only on a statement that returns no rows, and `query`
   only on one that returns rows.
-- `or_replace()` exists only on the turso builder, and the turso entry points
-  take only a connection whose dialect is `Turso`.
+- A select that has its own `WITH` clause cannot be the right-hand side of a
+  `union`. The `WITH` goes in front of the whole union.
+- `or_replace()` exists only on the turso builder. A turso entry point takes
+  `Detached`, or a connection whose dialect is `Turso`. A detached turso
+  statement can be prepared only on a connection whose dialect is `Turso`.
 
 The database still checks what only it can know: that the tables and columns
 exist, and that an `INSERT ... SELECT` selects as many columns as it inserts.
@@ -192,8 +196,17 @@ Rendering is deterministic: the same calls always produce the same text.
   `NOT NULL`, `PRIMARY KEY`, `REFERENCES`.
 - `ORDER BY` writes `ASC` only when `.asc()` or `.order(Direction::Asc)`
   asked for it.
+- An `INSERT ... SELECT` with an `ON CONFLICT` gets `WHERE true` after the
+  select when the select ends in its `FROM` clause, that is, when its last
+  `SELECT` has a `FROM` and no `WHERE`, and the select has no `ORDER BY` and
+  no `LIMIT`:
+  `INSERT INTO "t" ("a") SELECT "a" FROM "s" WHERE true ON CONFLICT ("a") DO NOTHING`.
+  Without it SQLite's parser reads the `ON` as the start of a join condition
+  and refuses the statement. SQLite's documentation asks for the `WHERE`.
 
-`tests/rendering.rs` pins these rules.
+`tests/rendering.rs` pins these rules, `tests/insert_select.rs` pins the
+last one, and `tests/inventory.rs` pins the whole text of every statement
+that it builds.
 
 ### turso reads an unknown quoted name as a string
 
@@ -212,7 +225,7 @@ test that shows both behaviours.
 
 The claim is that no API of this crate yields `BEGIN`, `COMMIT`, `ROLLBACK`,
 `END`, `SAVEPOINT` or `RELEASE`, and that none yields two statements in one
-text. The argument has four parts.
+text, for four reasons.
 
 1. **Text reaches a connection only as an `Sql`.** `Connection::prepare`
    takes `&Sql`. `Sql` has a private field and no public constructor, no
@@ -235,16 +248,19 @@ text. The argument has four parts.
    sort direction. Functions (`count_all`, `substr`), operators, column types
    and directions are each a Rust function or an enum.
 
-Parts 1 and 4 are properties of the public API; a doctest on `Sql` shows that
-it cannot be made from a string. `tests/safety.rs` tests part 3 against
-turso with names and literals that contain `;`, quotes, comment markers and
-the forbidden keywords.
+Reasons 1 and 4 are properties of the public API; a doctest on `Sql` shows
+that it cannot be made from a string. `tests/inventory.rs` checks reason 2 on
+every statement that it builds: the first word is `SELECT`, `WITH`,
+`INSERT`, `UPDATE`, `DELETE`, `CREATE` or `DROP`, and the text has no `;`.
+`tests/safety.rs` tests reason 3 against turso with names and literals that
+contain `;`, quotes, comment markers and the forbidden keywords.
 
 A NUL byte is the one character that quoting does not make safe everywhere,
 because some drivers end the text at it. An identifier refuses it. A text
 literal does not, and with such a driver the text would end inside the open
 quote, so the statement would fail to prepare; it could not become a second
-statement.
+statement. `tests/safety.rs` runs such a literal on turso. Bind a text that
+can contain a NUL byte with `val` instead.
 
 ## Dialects
 
@@ -258,12 +274,14 @@ one is `or_replace()`. `turso::SQLITE_SCHEMA` and `turso::SQLITE_MASTER` name
 turso's catalog tables.
 
 The connection decides which builders a caller gets: `Connection::Dialect`
-is `Turso` for a turso connection, and only such a connection can start a
-turso builder or prepare a turso statement. A turso connection also runs
-common statements.
+is `Turso` for a turso connection. A turso builder starts from such a
+connection or from `Detached`, and only such a connection can prepare a turso
+statement. A turso connection also runs common statements.
 
-Expressions are not tied to a dialect. Postgres will be a third marker type
-with its own entry module and its own extra methods.
+Expressions are not tied to a dialect, and neither is a `Query`: a select
+loses its dialect when it becomes a subselect, a `Cte`, the source of an
+insert, or the right-hand side of a `union`. Postgres will be a third marker
+type with its own entry module and its own extra methods.
 
 ## Supported SQL
 
@@ -288,11 +306,14 @@ with its own entry module and its own extra methods.
 `make test` needs network access the first time, because the tests build
 turso from a git revision. turso is a dev-dependency only.
 
-`tests/inventory.rs` is the acceptance test of this phase. It builds every
-production statement of event-sorcerer that the builder is meant to express
-(106 of them), creates event-sorcerer's schema with the builder, prepares
-each statement on an in-memory turso db, compares its parameters with what
-the original binds, and runs it.
+`tests/inventory.rs` is the acceptance test. It builds every production
+statement of event-sorcerer that the builder is meant to express (106 of
+them, and each shape of the ones whose shape is decided at run time), and
+creates event-sorcerer's schema with the builder. For each statement it
+compares the rendered text with the expected text, compares the types of the
+parameters, in the order of their placeholder numbers, with what the
+original binds, prepares the statement on an in-memory turso db, and runs
+it.
 
 ## Decisions
 

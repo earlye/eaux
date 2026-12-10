@@ -2,8 +2,11 @@
 
 Status: accepted, 2026-12-10
 
-This adopts the recommendation for open question 13 of the
-`typed-sql-builder` handoff issue. The user did not decide it individually.
+The issue
+`issues/resolved/resolved-01a0da47-70bd-7085-b2b9-1f2d1b0ec806-typed-sql-builder.md`
+(a path from the root of the repository) left open how the tests run
+against turso. This adopts the issue's recommendation. The maintainer did
+not decide it individually.
 
 ## Decision
 
@@ -22,8 +25,7 @@ pinned in `Cargo.toml` with `rev` to the revision in event-sorcerer's
   `Cargo.lock` holds `roaring` 0.11.3, which builds on 1.89. An update of
   the lock file that moves `roaring` forward will break the check on the
   minimum version, and should then be held back.
-- The Windows and Linux builds of the fork run in CI and were not run
-  before this was written.
+- The fork's Windows and Linux builds are checked only by CI.
 
 ## Consequences
 
