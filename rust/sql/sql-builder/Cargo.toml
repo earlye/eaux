@@ -1,0 +1,20 @@
+[package]
+name = "eaux-sql-builder"
+version = "0.0.1-alpha.1"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+description = "A typed SQL builder: one statement per value, parameters owned by the builder, no transaction control and no raw SQL."
+repository = "https://github.com/earlye/eaux"
+homepage = "https://github.com/earlye/eaux/tree/main/rust/sql/sql-builder"
+readme = "README.md"
+keywords = ["sql", "builder", "query", "turso", "sqlite"]
+categories = ["database"]
+include = ["src/**/*.rs", "tests/**/*.rs", "docs/**/*.md", "Cargo.toml", "README.md", "LICENSE.MIT"]
+
+[dependencies]
+
+# turso is a dev-dependency only (docs/adr/0006). The acceptance tests prepare every statement
+# on it. The revision is the one that event-sorcerer locks.
+[dev-dependencies]
+turso_core = { git = "https://github.com/earlye-forks/turso.git", rev = "ff6103c3017e7affdb34e9b25eb42cabe5a790e7" }

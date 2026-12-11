@@ -58,3 +58,54 @@ jobs:
       - uses: dtolnay/rust-toolchain@1.89
       - name: check
         run: cargo check --all-targets
+
+  sql-builder:
+    name: sql-builder (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: rust/sql/sql-builder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust/sql/sql-builder
+      # The turso dev-dependency is a git checkout with a file path that is longer than
+      # the default limit on Windows, so cargo cannot check it out there without this.
+      - name: allow long paths
+        if: runner.os == 'Windows'
+        run: git config --global core.longpaths true
+      - name: fmt
+        run: cargo fmt --check
+      - name: clippy
+        run: cargo clippy --all-targets -- -D warnings
+      - name: test
+        run: cargo test
+      - name: doc
+        run: cargo doc --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: package
+        if: matrix.os == 'ubuntu-latest'
+        run: cargo package --allow-dirty
+
+  # `--all-targets` also checks the tests, and so builds the turso dev-dependency on 1.89.
+  # That works while Cargo.lock holds roaring 0.11.3; newer roaring needs Rust 1.90.
+  sql-builder-msrv:
+    name: sql-builder (MSRV 1.89)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust/sql/sql-builder
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@1.89
+      - name: check
+        run: cargo check --all-targets
