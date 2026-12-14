@@ -42,3 +42,11 @@ Today every float field is converted on its own with `std::to_chars` (`float_cha
 - `c++/text/static_format/bench/bench.cpp`: benchmark cases, including the 30-argument row.
 - `c++/text/static_format/README.md:95-148`: benchmark results and where static_format loses
   to `FMT_COMPILE`.
+
+## Grill Log
+
+### 2026-12-13
+
+- Context found: the "Current state" numbers above are stale. After PR #10 (vendored Dragonbox and the fmt fixed-precision port), the 30-argument row costs about 688 ns on the Ryzen with g++ (about 23 ns per field) and about 324 ns on the M4 Pro with clang 22 (about 11 ns per field). A lone `%8.3f` takes about 20 ns (Ryzen) and 11 ns (M4). Issue `01a17dba` (float speed) is resolved. The code has no SIMD or arch flags today.
+- Q: What should the fix produce? — A: A prototype row-formatting path plus a benchmark against the current path, with a go/no-go verdict recorded in the issue. Merge the prototype only if it wins by a margin. Otherwise the benchmark and findings are the deliverable.
+- Note from Early: rounding, over-width values, NaN and infinity can probably be handled branchlessly, but this is unverified. Even if SIMD only wins on large tables, that may justify it, and CUDA is a possible later target.
