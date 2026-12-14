@@ -51,6 +51,73 @@ Today every float field is converted on its own with `std::to_chars` (`float_cha
 - `c++/text/static_format/README.md:95-148`: benchmark results and where static_format loses
   to `FMT_COMPILE`.
 
+## Findings
+
+### Verdict: opt-in only, and the opt-in is worth keeping. The speedup comes from the algorithm, not from the vector width.
+
+Prototype: `format.simd_to(out, args...)` on a compiled format (`detail/simd_float.hpp`, plus the
+plan code in `static_format.hpp`). `to()` is unchanged. Adjacent `%<width>.<precision>f` fields
+(precision 1-12, right aligned, single-byte fill, no `+`, `0`, or `#`) are grouped at compile time,
+4 lanes with AVX2+FMA or 2 with NEON. Per group, in vector lanes: scale by 10^p, recover the
+product's exact rounding error with an FMA, round half to even on the exact value, check that the
+result has at most 15 digits and fits the field, and split it into two 8-digit halves. Per lane,
+in integer code: eight digits at a time with a multiply-shift trick, then blank the leading
+zeros, place the point and sign, and copy the field to its precomputed offset. If any lane of a
+group is NaN, infinity, wider than its field, or 10^15 or more after scaling, the whole group is
+formatted by the scalar path (so a widened field shifts what follows correctly). Without AVX2+FMA
+or NEON, or with a non-contiguous output iterator, `simd_to` is `to`. The default build gets no
+extra flags; `-DEAUX_STATIC_FORMAT_AVX2=ON` adds `-mavx2 -mfma` (`/arch:AVX2` on MSVC) to the
+tests and benchmark only.
+
+Correctness: `tests/simd_test.cpp` compares `simd_to` with `to` byte for byte over about 80,000
+checks: NaN, +-inf, +-0, denormals, DBL_MAX, exact and near ties at 1-6 decimals, powers of ten
+and their neighbours, runs of nines at every width edge, values past 10^15, random magnitudes,
+float arguments, mixed string/int/float rows, the 30-argument row shape, and formats that never
+take the vector path (`%-8.3f`, `%+8.3f`, `%08.3f`, `%.3f`, `%8.0f`, `%e`, `%g`, centered brace
+fields). The digit trick `ascii8` was also checked against snprintf for all 10^8 inputs. All
+tests pass.
+
+Benchmarks (Apple M4 Max, arm64 NEON, Apple clang 17.0.0, Release, median of 5 runs, one thread,
+not pinned; ns per call, buffer output):
+
+| Case | scalar `to` | `simd_to` | speedup |
+| --- | --- | --- | --- |
+| lone `%8.3f` | 16.4 | 6.3 | 2.6x |
+| 4 fields `%8.3f %8.3f %8.3f %8.3f\n` | 56.5 | 24.4 | 2.3x |
+| 30-argument row (2 labels, 28 `%10.4f`) | 493 | 166 | 3.0x |
+| 128 fields `%9.3f` | 1983 | 765 | 2.6x |
+| 4 fields, every one wider than its field (worst case) | 71.9 | 73.4 | 0.98x |
+
+To separate the algorithm from the lanes, I temporarily replaced the vector type with a
+one-lane scalar `double` (same code, no SIMD) and reran: 189 ns on the 30-argument row, 846 ns on
+128 fields, 6.6 ns on a lone field, 25.6 ns on 4 fields. So one lane gets about 90% of the
+speedup. NEON's two lanes add roughly 10%. The win is mostly that the fixed-width `%f` case with
+a small scaled value needs no Dragonbox or fmt digit generation: an exact FMA rounding check plus
+a short integer layout replaces it. That experiment was not committed.
+
+Reading of the numbers:
+
+- The row case is not limited by per-field setup. 3x holds from 1 field to 128 fields.
+- When every field misses the fast path the cost is about 2% on top of the scalar path.
+- The input-dependence is real: values must be finite, under about 10^15 after scaling, and fit
+  the field. A row with many wide values loses the speedup for the whole group of 2 or 4 fields.
+- A scalar version of this algorithm (no SIMD) could be added to the default path for
+  fixed-width `%f` fields and would capture most of the gain without opt-in or CPU flags. That
+  competes with the opt-in SIMD design and is probably the better next step.
+
+Not measured or not done:
+
+- AVX2 timings. This machine is arm64. The AVX2 code compiled with `-mavx2 -mfma` for x86_64 and
+  the full test binary passed (80,331 assertions) under Rosetta, which runs AVX2, but I did not
+  benchmark it (emulated timings are meaningless). x86 speedup is unknown.
+- g++ and MSVC. Both `make` compiler slots here (`g++` and `clang++`) are Apple clang 17, so
+  GCC 14, clang 18 and MSVC were not built. The code uses only standard intrinsics and
+  `-Wconversion` clean builds, but it is unverified there.
+- Only `double` and `float` arguments, only `%f` with a width, only right alignment and a
+  single-byte fill. Other fields in the same row use the scalar path.
+- No CUDA or other backend. The `simd_to` entry point is a member function, not yet a policy tag.
+- `bench/bench.jsonl` was not touched and `make bench-record` was not run.
+
 ## Grill Log
 
 ### 2026-12-13
