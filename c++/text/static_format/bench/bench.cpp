@@ -14,6 +14,7 @@
 #include <format>
 #include <string>
 #include <string_view>
+#include <utility>
 
 using namespace eaux::text::static_format::literals;
 using eaux::text::ascii_string_view;
@@ -170,6 +171,71 @@ BENCH(row_ascii_bfmt, [&] {
   double const* v = &d.doubles[k];
   return BFMT(BRACE_ROW).to(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
 }());
+
+// The opt-in SIMD path (simd_to) against the scalar path (to) on rows of fixed-precision fields:
+// a lone field, a short row, the 30-argument row, and a 128-field row. Without AVX2+FMA or NEON
+// simd_to is to(), so the pairs are equal.
+BENCH(float_simd_pfmt, "%8.3f"_pfmt.simd_to(buffer, d.doubles[k]));
+BENCH(row_simd_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(PRINTF_ROW).simd_to(buffer, d.views[k], d.views[k + 1], VALUES);
+}());
+BENCH(row_ascii_simd_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(PRINTF_ROW).simd_to(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
+}());
+
+#define R4 "%8.3f %8.3f %8.3f %8.3f\n"
+BENCH(row4_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).to(buffer, V4(0));
+}());
+BENCH(row4_simd_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).simd_to(buffer, V4(0));
+}());
+
+// Every field overflows its width, so the vector attempt always fails and the scalar path runs
+// after it: the worst case for simd_to.
+BENCH(row4_wide_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).to(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
+}());
+BENCH(row4_wide_simd_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).simd_to(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
+}());
+
+#define F8 "%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f"
+#define LONG_ROW F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 "\n"
+constexpr std::size_t long_fields = 128;
+
+template <bool Simd>
+void long_row(benchmark::State& state) {
+  static std::array<double, 256> const values = [] {
+    std::array<double, 256> v;
+    for (std::size_t i = 0; i < v.size(); ++i) v[i] = data().doubles[i % table_size] * (1.0 + static_cast<double>(i) / 512.0);
+    return v;
+  }();
+  static char buffer[4096];
+  std::size_t i = 0;
+  for (auto _ : state) {
+    double const* v = &values[i++ & 63];
+    auto const run = [&]<std::size_t... K>(std::index_sequence<K...>) {
+      constexpr auto format = PFMT(LONG_ROW);
+      if constexpr (Simd) {
+        return format.simd_to(buffer, v[K]...);
+      } else {
+        return format.to(buffer, v[K]...);
+      }
+    };
+    auto result = run(std::make_index_sequence<long_fields>{});
+    benchmark::DoNotOptimize(result);
+    benchmark::DoNotOptimize(buffer);
+  }
+}
+BENCHMARK(long_row<false>)->Name("row128_pfmt");
+BENCHMARK(long_row<true>)->Name("row128_simd_pfmt");
 
 // Returning std::string.
 BENCH(string_hex_std_format, std::format("0x{:02X}", d.bytes[k]));
