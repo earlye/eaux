@@ -17,11 +17,13 @@
 #include <eaux/text/static_format/detail/fixed_string.hpp>
 #include <eaux/text/static_format/detail/parse.hpp>
 #include <eaux/text/static_format/detail/segment.hpp>
+#include <eaux/text/static_format/detail/simd_float.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/static_format/detail/types.hpp>
 #include <eaux/text/unicode/unicode.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstring>
 #include <format>
@@ -99,7 +101,165 @@ class compiled_format {
     }
   }
 
+  // The opt-in SIMD entry point: like to(), but fields of the form %<width>.<precision>f that
+  // are next to each other are rounded together in vector lanes (see detail/simd_float.hpp). The
+  // output is byte-identical to to(); a group of fields that the vector path cannot decide is
+  // formatted by the scalar path. Without AVX2+FMA or NEON, or with a non-contiguous `out`, this
+  // is to().
+  template <std::output_iterator<char const&> Out, class... Args>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE Out simd_to(Out out, Args const&... args) const {
+    if constexpr (detail::simd::available && detail::char_contiguous<Out>) {
+      auto* const first = std::to_address(out);
+      detail::pointer_sink sink{first};
+      render_simd(sink, args...);
+      return out + (sink.out - first);
+    } else {
+      return to(std::move(out), args...);
+    }
+  }
+
  private:
+  // One step of a SIMD plan: segments [first, last], formatted together when `count` > 0.
+  struct simd_step {
+    std::size_t first = 0;
+    std::size_t last = 0;
+    std::size_t count = 0;
+  };
+
+  template <std::size_t N>
+  struct simd_chunk_layout {
+    std::array<std::size_t, N> arg{};
+    std::array<std::size_t, N> offset{};
+    std::array<std::size_t, info.segments> literal_offset{};
+    std::size_t total = 0;
+  };
+
+  static constexpr std::size_t simd_precision(detail::field_spec const& spec) noexcept {
+    return spec.precision == detail::no_precision ? 6 : spec.precision;
+  }
+
+  static constexpr bool simd_spec(detail::field_spec const& spec) noexcept {
+    return (spec.conversion == 'f' || spec.conversion == 'F') && !spec.alternate && !spec.zero &&
+           (spec.sign_mode == detail::sign::none || spec.sign_mode == detail::sign::minus) &&
+           (spec.alignment == detail::align::none || spec.alignment == detail::align::right) && spec.fill.size == 1 &&
+           detail::simd::supports(spec.width, simd_precision(spec));
+  }
+
+  static constexpr bool simd_same(detail::field_spec const& a, detail::field_spec const& b) noexcept {
+    return a.width == b.width && simd_precision(a) == simd_precision(b) && a.fill.bytes[0] == b.fill.bytes[0];
+  }
+
+  // Groups runs of up to detail::simd::lanes adjacent fields (only literals between them) that
+  // take a float or double and have the same SIMD-capable spec.
+  template <class... Args>
+  static constexpr auto make_simd_plan() {
+    constexpr std::array<bool, sizeof...(Args)> floating{(std::is_same_v<Args, float> || std::is_same_v<Args, double>)...};
+    struct plan_type {
+      std::array<simd_step, info.segments> steps{};
+      std::size_t size = 0;
+    } plan;
+    auto const eligible = [&](std::size_t i) {
+      auto const& seg = parsed.segments[i];
+      return seg.kind == detail::segment_kind::argument && seg.arg < floating.size() && floating[seg.arg] && simd_spec(seg.spec);
+    };
+    std::size_t i = 0;
+    while (i < info.segments) {
+      if (!eligible(i)) {
+        plan.steps[plan.size++] = {i, i, 0};
+        ++i;
+        continue;
+      }
+      std::size_t last = i;
+      std::size_t fields = 1;
+      while (fields < detail::simd::lanes) {
+        std::size_t k = last + 1;
+        while (k < info.segments && parsed.segments[k].kind == detail::segment_kind::literal) ++k;
+        if (k >= info.segments || !eligible(k) || !simd_same(parsed.segments[k].spec, parsed.segments[i].spec)) break;
+        last = k;
+        ++fields;
+      }
+      plan.steps[plan.size++] = {i, last, fields};
+      i = last + 1;
+    }
+    return plan;
+  }
+
+  template <class... Args>
+  static constexpr auto simd_plan = make_simd_plan<Args...>();
+
+  template <simd_step Step>
+  static constexpr auto make_simd_layout() {
+    simd_chunk_layout<Step.count> layout;
+    std::size_t field = 0;
+    std::size_t at = 0;
+    for (std::size_t i = Step.first; i <= Step.last; ++i) {
+      auto const& seg = parsed.segments[i];
+      layout.literal_offset[i] = at;
+      if (seg.kind == detail::segment_kind::literal) {
+        at += seg.size;
+      } else {
+        layout.arg[field] = seg.arg;
+        layout.offset[field++] = at;
+        at += seg.spec.width;
+      }
+    }
+    layout.total = at;
+    return layout;
+  }
+
+  template <simd_step Step>
+  static constexpr auto simd_layout = make_simd_layout<Step>();
+
+  template <simd_step Step, class Pack>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void emit_chunk(detail::pointer_sink& sink, Pack const& pack) {
+    constexpr detail::field_spec spec = parsed.segments[Step.first].spec;
+    constexpr auto& layout = simd_layout<Step>;
+    double values[Step.count];
+    [&]<std::size_t... K>(std::index_sequence<K...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
+      ((values[K] = static_cast<double>(detail::pick<layout.arg[K]>(pack))), ...);
+    }(std::make_index_sequence<Step.count>{});
+    if (detail::simd::format_fixed<spec.width, simd_precision(spec), spec.fill.bytes[0], Step.count, layout.offset>(values,
+                                                                                                                  sink.out))
+        [[likely]] {
+      [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
+        (copy_literal<Step.first + I>(sink.out + layout.literal_offset[Step.first + I]), ...);
+      }(std::make_index_sequence<Step.last - Step.first + 1>{});
+      sink.out += layout.total;
+    } else {
+      [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
+        (emit<Step.first + I>(sink, pack), ...);
+      }(std::make_index_sequence<Step.last - Step.first + 1>{});
+    }
+  }
+
+  template <std::size_t I>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void copy_literal([[maybe_unused]] char* at) {
+    constexpr detail::segment seg = parsed.segments[I];
+    if constexpr (seg.kind == detail::segment_kind::literal) std::memcpy(at, parsed.text + seg.begin, seg.size);
+  }
+
+  template <class... Args>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render_simd(detail::pointer_sink& sink, Args const&... args) {
+    constexpr std::size_t unused = detail::first_unused_argument(parsed.segments, sizeof...(Args));
+    constexpr bool all_used = detail::every_argument_used<Syn, unused, sizeof...(Args)>();
+    if constexpr (detail::argument_count<Syn, arguments, sizeof...(Args)>() && all_used) {
+      detail::argument_pack<std::index_sequence_for<Args...>, Args...> const pack{{args}...};
+      constexpr auto& plan = simd_plan<Args...>;
+      [&]<std::size_t... P>(std::index_sequence<P...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
+        (simd_run<plan.steps[P]>(sink, pack), ...);
+      }(std::make_index_sequence<plan.size>{});
+    }
+  }
+
+  template <simd_step Step, class Pack>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void simd_run(detail::pointer_sink& sink, Pack const& pack) {
+    if constexpr (Step.count > 0) {
+      emit_chunk<Step>(sink, pack);
+    } else {
+      emit<Step.first>(sink, pack);
+    }
+  }
+
   template <class Sink, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render(Sink& sink, Args const&... args) {
     constexpr std::size_t unused = detail::first_unused_argument(parsed.segments, sizeof...(Args));
@@ -135,6 +295,10 @@ struct invalid_format {
   }
   template <class Out, class... Args>
   Out to(Out out, Args const&...) const {
+    return out;
+  }
+  template <class Out, class... Args>
+  Out simd_to(Out out, Args const&...) const {
     return out;
   }
   template <class Out, class... Args>
