@@ -14,7 +14,15 @@ field's spec and its fixed width, so each field's place in the output may be com
 any conversion starts. Fields can widen when a value needs more than 8 characters, so that
 can't be assumed.
 
-### Current state
+### Decisions from the grill (2026-12-13)
+
+- Deliverable: a prototype row-formatting path, a benchmark against the current path, and a go/no-go verdict written into this issue. If the prototype is not a clear win it still ships only as an opt-in.
+- The SIMD path is opt-in through a separate entry point or policy tag. The default scalar path is untouched.
+- AVX2 (x86-64) and NEON (arm64), chosen at compile time, with a scalar fallback. No `-march=native` by default.
+- Correctness bar: byte-identical to the scalar path, tested on NaN, infinity, over-width values, negative zero and rounding ties.
+- The baseline below is stale. Use the "Current state (after PR #10)" numbers in the Grill Log.
+
+### Current state (historical, before PR #10)
 
 Today every float field is converted on its own with `std::to_chars` (`float_chars` in
 `detail/write.hpp`). From the README benchmark (Ryzen 9 3900X, commit `5a5db785`):
