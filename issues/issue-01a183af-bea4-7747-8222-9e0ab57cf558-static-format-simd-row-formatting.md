@@ -69,7 +69,7 @@ or NEON, or with a non-contiguous output iterator, `simd_to` is `to`. The defaul
 extra flags; `-DEAUX_STATIC_FORMAT_AVX2=ON` adds `-mavx2 -mfma` (`/arch:AVX2` on MSVC) to the
 tests and benchmark only.
 
-Correctness: `tests/simd_test.cpp` compares `simd_to` with `to` byte for byte over about 80,000
+Correctness: `tests/simd_test.cpp` compares `simd_to` with `to` byte for byte over about 436,000
 checks: NaN, +-inf, +-0, denormals, DBL_MAX, exact and near ties at 1-6 decimals, powers of ten
 and their neighbours, runs of nines at every width edge, values past 10^15, random magnitudes,
 float arguments, mixed string/int/float rows, the 30-argument row shape, and formats that never
@@ -108,7 +108,7 @@ Reading of the numbers:
 Not measured or not done:
 
 - AVX2 timings. This machine is arm64. The AVX2 code compiled with `-mavx2 -mfma` for x86_64 and
-  the full test binary passed (80,331 assertions) under Rosetta, which runs AVX2, but I did not
+  the full test binary passed (644,067 assertions) under Rosetta, which runs AVX2, but I did not
   benchmark it (emulated timings are meaningless). x86 speedup is unknown.
 - g++ and MSVC. Both `make` compiler slots here (`g++` and `clang++`) are Apple clang 17, so
   GCC 14, clang 18 and MSVC were not built. The code uses only standard intrinsics and
