@@ -6,7 +6,9 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
+#include <iterator>
 #include <cstring>
 #include <limits>
 #include <random>
@@ -123,11 +125,13 @@ void same(Format const& f, Args const&... args) {
   char vector[2048];
   std::memset(scalar, 0x55, sizeof scalar);
   std::memset(vector, 0x55, sizeof vector);
-  char* const scalar_end = f.to(scalar, args...);
-  char* const vector_end = f.simd_to(vector, args...);
-  std::string const expected(scalar, scalar_end);
-  std::string const actual(vector, vector_end);
+  char* const scalar_end = f.to(scalar + 8, args...);
+  char* const vector_end = f.simd_to(vector + 8, args...);
+  std::string const expected(scalar + 8, scalar_end);
+  std::string const actual(vector + 8, vector_end);
   CHECK(actual == expected);
+  // Whole buffers: bytes before the start and after the end must stay untouched.
+  CHECK(std::memcmp(scalar, vector, sizeof scalar) == 0);
 }
 
 template <std::size_t N, class Format, class T = double>
@@ -159,6 +163,52 @@ TEST_CASE("simd_to matches to on rows of fixed-width %f fields") {
   differential<2>("%4.2f %4.2f"_pfmt, 9);
   differential<4>("%8.3F %8.3F %8.3F %8.3F"_pfmt, 10);
   differential<1>("%8.3f"_pfmt, 11);
+  differential<3>("%8f %8f %8f"_pfmt, 12);
+  differential<2>("%16.12f%16.12f"_pfmt, 13);
+  differential<3>("%17.3f%17.3f%17.3f"_pfmt, 14);
+  differential<3>("%18.3f%18.3f%18.3f"_pfmt, 15);
+  differential<3>("{:0>10.3f}{:0>10.3f}{:0>10.3f}"_bfmt, 16);
+  differential<4>("%5.2f %5.2f %5.2f %5.2f"_pfmt, 17);
+  differential<3>("%8.3f %9.3f %8.3f"_pfmt, 18);
+  differential<2>("{:*>8.3f}{: >8.3f}"_bfmt, 19);
+  differential<4>("%3.1f %3.1f %3.1f %3.1f"_pfmt, 20);
+  differential<2>("{1:8.3f}{0:8.3f}"_bfmt, 21);
+}
+
+TEST_CASE("simd_to works with each kind of output iterator and any alignment") {
+  static std::vector<double> const values = pool();
+  auto const row = "%8.3f %8.3f %8.3f %8.3f\n"_pfmt;
+  std::mt19937_64 rng(44);
+  for (int i = 0; i < 500; ++i) {
+    std::array<double, 4> v;
+    for (auto& x : v) x = i % 5 == 0 ? values[rng() % values.size()] : std::fmod(values[rng() % values.size()], 9000.0);
+    std::string const expected = row(v[0], v[1], v[2], v[3]);
+
+    std::string s(expected.size() + 4, '\x55');
+    auto const s_end = row.simd_to(s.begin(), v[0], v[1], v[2], v[3]);
+    CHECK(s_end - s.begin() == static_cast<std::ptrdiff_t>(expected.size()));
+    CHECK(s.substr(0, expected.size()) == expected);
+    CHECK(s.substr(expected.size()) == std::string(4, '\x55'));
+
+    std::vector<char> vec(expected.size() + 4, '\x55');
+    auto const vec_end = row.simd_to(vec.begin(), v[0], v[1], v[2], v[3]);
+    CHECK(vec_end - vec.begin() == static_cast<std::ptrdiff_t>(expected.size()));
+    CHECK(std::string(vec.begin(), vec.begin() + static_cast<std::ptrdiff_t>(expected.size())) == expected);
+    CHECK(vec[expected.size()] == '\x55');
+
+    std::string appended;
+    row.simd_to(std::back_inserter(appended), v[0], v[1], v[2], v[3]);
+    CHECK(appended == expected);
+
+    for (std::size_t shift = 1; shift < 8; ++shift) {
+      char raw[2048];
+      std::memset(raw, 0x55, sizeof raw);
+      char* const end = row.simd_to(raw + shift, v[0], v[1], v[2], v[3]);
+      CHECK(std::string(raw + shift, end) == expected);
+      CHECK(raw[shift - 1] == 0x55);
+      CHECK(*end == 0x55);
+    }
+  }
 }
 
 TEST_CASE("simd_to matches to on fields that never take the vector path") {
@@ -166,7 +216,6 @@ TEST_CASE("simd_to matches to on fields that never take the vector path") {
   differential<4>("%+8.3f %+8.3f %+8.3f %+8.3f"_pfmt, 22);
   differential<4>("%08.3f %08.3f %08.3f %08.3f"_pfmt, 23);
   differential<3>("%.3f %.3f %.3f"_pfmt, 24);
-  differential<3>("%8f %8f %8f"_pfmt, 25);
   differential<3>("%8.0f %8.0f %8.0f"_pfmt, 26);
   differential<3>("%#8.0f %#8.0f %#8.0f"_pfmt, 27);
   differential<3>("{:^9.2f}{:^9.2f}{:^9.2f}"_bfmt, 28);
@@ -200,6 +249,91 @@ TEST_CASE("simd_to matches to on a wide row") {
     std::array<double, 28> v;
     for (auto& x : v) x = i % 4 == 0 ? values[rng() % values.size()] : std::fmod(values[rng() % values.size()], 90000.0);
     [&]<std::size_t... K>(std::index_sequence<K...>) { same(row, "alpha", "beta", v[K]...); }(std::make_index_sequence<28>{});
+  }
+}
+
+namespace {
+
+template <std::size_t Width, std::size_t Count>
+constexpr std::array<std::size_t, Count> field_offsets() {
+  std::array<std::size_t, Count> a{};
+  for (std::size_t k = 0; k < Count; ++k) a[k] = k * Width;
+  return a;
+}
+
+// Calls the kernel directly on groups of Count values and checks, against snprintf, that it
+// returns true exactly when every value is finite and fits the field, that it then writes the
+// right bytes and nothing else, and that it writes nothing when it returns false.
+template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Count>
+void kernel_group(std::uint64_t seed) {
+  static std::vector<double> const values = pool();
+  constexpr auto offsets = field_offsets<Width, Count>();
+  std::mt19937_64 rng(seed);
+  int taken = 0;
+  for (int i = 0; i < 4000; ++i) {
+    double v[Count];
+    bool eligible = true;
+    std::string expected;
+    for (std::size_t k = 0; k < Count; ++k) {
+      double x = values[rng() % values.size()];
+      // Mostly values that fit, so that groups where every lane is eligible are common.
+      if (i % 4 != 0) x = std::fmod(x, std::pow(10.0, static_cast<double>(Width) - static_cast<double>(Precision) - 3));
+      v[k] = x;
+      char text[512];
+      std::snprintf(text, sizeof text, "%.*f", static_cast<int>(Precision), x);
+      std::size_t const len = std::strlen(text);
+      bool const negative = text[0] == '-';
+      if (!std::isfinite(x) || len > Width || len - 1 - (negative ? 1 : 0) > 15) {
+        eligible = false;
+        continue;
+      }
+      expected += std::string(Width - len, Fill) + text;
+    }
+    char buffer[Count * Width + 16];
+    std::memset(buffer, 0x55, sizeof buffer);
+    bool const took = simd::format_fixed<Width, Precision, Fill, Count, offsets>(v, buffer);
+    CHECK(took == eligible);
+    char reference[Count * Width + 16];
+    std::memset(reference, 0x55, sizeof reference);
+    if (eligible) {
+      ++taken;
+      std::memcpy(reference, expected.data(), expected.size());
+    }
+    CHECK(std::memcmp(buffer, reference, sizeof buffer) == 0);
+  }
+  CHECK(taken > 0);
+}
+
+template <std::size_t Width, std::size_t Precision, char Fill, std::size_t... C>
+void kernel_counts(std::uint64_t seed, std::index_sequence<C...>) {
+  (kernel_group<Width, Precision, Fill, C + 1>(seed + C), ...);
+}
+
+// Count 1 to the number of lanes.
+template <std::size_t Width, std::size_t Precision, char Fill = ' '>
+void kernel_all_counts(std::uint64_t seed) {
+  kernel_counts<Width, Precision, Fill>(seed, std::make_index_sequence<simd::lanes>{});
+}
+
+}  // namespace
+
+TEST_CASE("the vector kernel agrees with snprintf for every group size and field shape") {
+  if constexpr (simd::available) {
+    kernel_all_counts<8, 3>(100);
+    kernel_all_counts<8, 3, '*'>(101);
+    kernel_all_counts<8, 3, '0'>(102);
+    kernel_all_counts<3, 1>(103);       // Width == Precision + 2
+    kernel_all_counts<14, 12>(104);     // Width == Precision + 2, the largest precision
+    kernel_all_counts<5, 3>(105);       // Width == Precision + 2
+    kernel_all_counts<10, 1>(106);
+    kernel_all_counts<16, 12>(107);
+    kernel_all_counts<17, 3>(108);
+    kernel_all_counts<18, 3>(109);
+    kernel_all_counts<18, 12, '#'>(110);
+    kernel_all_counts<20, 4>(111);
+    kernel_all_counts<24, 6, '-'>(112);
+  } else {
+    CHECK_FALSE(simd::available);
   }
 }
 

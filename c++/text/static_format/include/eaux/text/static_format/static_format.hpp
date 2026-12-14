@@ -298,6 +298,10 @@ struct invalid_format {
     return out;
   }
   template <class Out, class... Args>
+  Out simd_to(Out out, Args const&...) const {
+    return out;
+  }
+  template <class Out, class... Args>
   std::format_to_n_result<Out> to_n(Out out, std::iter_difference_t<Out>, Args const&...) const {
     return {out, 0};
   }

@@ -206,7 +206,7 @@ BENCH(row4_wide_simd_pfmt, [&] {
   return PFMT(R4).simd_to(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
 }());
 
-#define F8"%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f"
+#define F8 "%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f"
 #define LONG_ROW F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 "\n"
 constexpr std::size_t long_fields = 128;
 

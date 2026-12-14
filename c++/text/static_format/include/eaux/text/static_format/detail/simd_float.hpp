@@ -7,7 +7,8 @@
 #include <cstdint>
 #include <cstring>
 
-#if defined(__AVX2__) && defined(__FMA__)
+// MSVC's /arch:AVX2 defines __AVX2__ and allows the FMA intrinsics, but never defines __FMA__.
+#if defined(__AVX2__) && (defined(__FMA__) || defined(_MSC_VER))
 #include <immintrin.h>
 #define EAUX_STATIC_FORMAT_SIMD_AVX2 1
 #elif defined(__ARM_NEON) && defined(__aarch64__)
@@ -147,9 +148,11 @@ inline bool format_fixed(double const* values, char* out) noexcept {
   auto const zero = vec::set1(0.0);
   auto const one = vec::set1(1.0);
   auto const half = vec::set1(0.5);
-  // |diff| < 1/2 leaves the rounding as it is, since the error is under half a unit of the last
-  // place of `scaled` and diff is a whole number of those. Only an exact tie of `scaled` is decided by
-  // the sign of the error (and a true tie rounds to even, which roundeven already did).
+  // |diff| < 1/2 leaves the rounding as it is: the error is under half a unit of the last place of
+  // `scaled`, and for |scaled| >= 1 diff is a whole number of those units. (Below 1, nearest is 0
+  // and diff is `scaled` itself, so it is a tie only if it is exactly 1/2.) Only an exact tie of
+  // `scaled` is decided by the sign of the error (and a true tie rounds to even, which roundeven
+  // already did).
   auto const up = vec::both(vec::eq(diff, half), vec::gt(error, zero));
   auto const down = vec::both(vec::eq(diff, vec::sub(zero, half)), vec::lt(error, zero));
   auto const r = vec::sub(vec::add(nearest, vec::select(up, zero, one)), vec::select(down, zero, one));

@@ -74,7 +74,7 @@ checks: NaN, +-inf, +-0, denormals, DBL_MAX, exact and near ties at 1-6 decimals
 and their neighbours, runs of nines at every width edge, values past 10^15, random magnitudes,
 float arguments, mixed string/int/float rows, the 30-argument row shape, and formats that never
 take the vector path (`%-8.3f`, `%+8.3f`, `%08.3f`, `%.3f`, `%8.0f`, `%e`, `%g`, centered brace
-fields). The digit trick `ascii8` was also checked against snprintf for all 10^8 inputs. All
+fields). The digit trick `ascii8` was also checked against snprintf for all 10^8 inputs, in a one-off run that is not committed. All
 tests pass.
 
 Benchmarks (Apple M4 Max, arm64 NEON, Apple clang 17.0.0, Release, median of 5 runs, one thread,
@@ -97,7 +97,7 @@ a short integer layout replaces it. That experiment was not committed.
 
 Reading of the numbers:
 
-- The row case is not limited by per-field setup. 3x holds from 1 field to 128 fields.
+- The row case is not limited by per-field setup. The speedup stays between 2.3x and 3.0x from 1 field to 128 fields.
 - When every field misses the fast path the cost is about 2% on top of the scalar path.
 - The input-dependence is real: values must be finite, under about 10^15 after scaling, and fit
   the field. A row with many wide values loses the speedup for the whole group of 2 or 4 fields.
