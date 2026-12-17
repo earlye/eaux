@@ -1,6 +1,7 @@
 #pragma once
 
 #include <eaux/text/static_format/detail/float_chars.hpp>
+#include <eaux/text/static_format/detail/inlining.hpp>
 #include <eaux/text/static_format/detail/segment.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/unicode/unicode.hpp>
@@ -279,7 +280,7 @@ EAUX_STATIC_FORMAT_NOINLINE void write_float_large(Sink& sink, std::string_view 
 }
 
 template <field_spec Spec, class Sink, std::floating_point F>
-EAUX_STATIC_FORMAT_ALWAYS_INLINE void write_float(Sink& sink, F value) {
+EAUX_STATIC_FORMAT_ALWAYS_INLINE void write_float_body(Sink& sink, F value) {
   using form = float_form<Spec>;
   bool const negative = std::signbit(value);
   F const magnitude = negative ? -value : value;
@@ -307,6 +308,27 @@ EAUX_STATIC_FORMAT_ALWAYS_INLINE void write_float(Sink& sink, F value) {
     } else {
       write_float_large<Spec>(sink, sign, magnitude);
     }
+  }
+}
+
+template <field_spec Spec, class Sink, std::floating_point F>
+EAUX_STATIC_FORMAT_NOINLINE void write_float_outlined(Sink& sink, F value) {
+  write_float_body<Spec>(sink, value);
+}
+
+template <field_spec Spec, class Sink, std::floating_point F>
+void write_float_plain(Sink& sink, F value) {
+  write_float_body<Spec>(sink, value);
+}
+
+template <field_spec Spec, inlining::policy P, class Sink, std::floating_point F>
+EAUX_STATIC_FORMAT_ALWAYS_INLINE void write_float(Sink& sink, F value) {
+  if constexpr (P.inline_float_field) {
+    write_float_body<Spec>(sink, value);
+  } else if constexpr (P.outline_float_field) {
+    write_float_outlined<Spec>(sink, value);
+  } else {
+    write_float_plain<Spec>(sink, value);
   }
 }
 
