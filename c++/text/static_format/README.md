@@ -147,6 +147,26 @@ for (auto const& t : tables) {
   end: `{out, overflowed}`. With a contiguous `out`, the buffer must hold the header, `row_count()` times
   the row length in bytes, and the footer. Other output iterators work too.
 
+## Inlining policy
+
+The per-field glue is forced inline by default, which is fastest when a loop formats many fields
+and can cost code size and short `std::string` calls elsewhere. A call can choose another policy
+as a template argument; the output is identical under every policy.
+
+```cpp
+namespace inlining = eaux::text::static_format::inlining;
+
+"{:8.3f}"_bfmt.to<inlining::all_outline>(buffer, x);
+std::string s = "{:8.3f}"_bfmt.str<inlining::compiler_decides>(x);
+"{:8.3f}"_bfmt.to<inlining::policy{.outline_float_field = true}>(buffer, x);
+```
+
+A policy has four flags, an inline and an outline flag for each of two sites: `render` (`to`, the
+renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
+neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`
+(the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n` and
+`simd_to` always use the default.
+
 ## Benchmarks
 
 `make bench` (from `c++/`) builds `bench/` optimized with each compiler and runs it. CI only
