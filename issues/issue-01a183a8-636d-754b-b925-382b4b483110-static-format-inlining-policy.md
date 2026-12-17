@@ -25,7 +25,21 @@ So the right amount of inlining differs by call site: a hot loop formatting many
 the glue inlined, while a program with many distinct format strings, or short `std::string`
 calls, may not. Early raised whether this should be tunable.
 
-## Design discussed (not settled)
+## Decided scope (first fix)
+
+- Policy struct of four bools (`inline_render`, `outline_render`, `inline_float_field`,
+  `outline_float_field`) as a template argument: `fmt.to<policy>(out, ...)` and a new
+  `fmt.str<policy>(...)`. `to(out, ...)` and `operator()` use the default, which equals today's
+  behaviour (both inline flags set). Presets `inlining::all_inline`, `all_outline`,
+  `compiler_decides`; single bits via designated initializers. Both flags on one bit is a
+  `static_assert` error.
+- Bits: `render` (to, render, segment lambda) and `float_field` (`write_float`). The SIMD path,
+  `to_n` and `simd_to` are not part of the policy.
+- Tests: output tests run under several policies and must produce identical bytes.
+- Deferred to follow-up issues: per-format-string default, `[[gnu::flatten]]` benchmark, README
+  benchmark updates, extra bits (`literal`, `int_conversion`, `text_measure`).
+
+## Design discussed (original notes)
 
 - **Where the policy goes:** pass it as a compile-time argument per call, e.g.
   `.to<policy>(buf, ...)`, with a per-format-string default that the call can override. Early
