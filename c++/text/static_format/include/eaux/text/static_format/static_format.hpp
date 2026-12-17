@@ -78,7 +78,7 @@ class compiled_format {
   }
 
   // Like operator(), with the inlining `P` (see inlining.hpp).
-  template <inlining::policy P = inlining::all_inline, class... Args>
+  template <inlining::policy P = inlining::default_policy, class... Args>
   std::string str(Args const&... args) const {
     static_assert(inlining::valid(P), "inlining policy: a site is set to both inline and outline");
     detail::string_sink sink;
@@ -87,7 +87,8 @@ class compiled_format {
   }
 
   // Writes to `out` and returns the iterator past the output.
-  template <inlining::policy P = inlining::all_inline, std::output_iterator<char const&> Out, class... Args>
+  // `P` is the inlining policy (see inlining.hpp).
+  template <inlining::policy P = inlining::default_policy, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out to(Out out, Args const&... args) const {
     static_assert(inlining::valid(P), "inlining policy: a site is set to both inline and outline");
     if constexpr (P.inline_render) {
@@ -320,7 +321,7 @@ class compiled_format {
     render_body<P>(sink, args...);
   }
 
-  template <inlining::policy P = inlining::all_inline, class Sink, class... Args>
+  template <inlining::policy P = inlining::default_policy, class Sink, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render(Sink& sink, Args const&... args) {
     if constexpr (P.inline_render) {
       render_body<P>(sink, args...);
@@ -337,7 +338,8 @@ class compiled_format {
   }
 
   template <inlining::policy P, class Sink, class Pack, std::size_t... I>
-  EAUX_STATIC_FORMAT_NOINLINE static void emit_all_outlined(Sink& sink, Pack const& pack, std::index_sequence<I...> seq) {
+  EAUX_STATIC_FORMAT_NOINLINE static void emit_all_outlined(Sink& sink, Pack const& pack,
+                                                            std::index_sequence<I...> seq) {
     emit_all_body<P>(sink, pack, seq);
   }
 
@@ -357,7 +359,7 @@ class compiled_format {
     }
   }
 
-  template <std::size_t I, inlining::policy P = inlining::all_inline, class Sink, class Pack>
+  template <std::size_t I, inlining::policy P = inlining::default_policy, class Sink, class Pack>
   static void emit(Sink& sink, [[maybe_unused]] Pack const& pack) {
     constexpr detail::segment seg = parsed.segments[I];
     if constexpr (seg.kind == detail::segment_kind::literal) {
@@ -378,11 +380,11 @@ struct invalid_format {
   std::string operator()(Args const&...) const {
     return {};
   }
-  template <inlining::policy = inlining::all_inline, class... Args>
+  template <inlining::policy = inlining::default_policy, class... Args>
   std::string str(Args const&...) const {
     return {};
   }
-  template <inlining::policy = inlining::all_inline, class Out, class... Args>
+  template <inlining::policy = inlining::default_policy, class Out, class... Args>
   Out to(Out out, Args const&...) const {
     return out;
   }

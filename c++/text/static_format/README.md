@@ -149,8 +149,8 @@ for (auto const& t : tables) {
 
 ## Inlining policy
 
-The per-field glue is forced inline by default, which is fastest when a loop formats many fields
-and can cost code size and short `std::string` calls elsewhere. A call can choose another policy
+The per-field glue is forced inline by default. That is fastest when a loop formats many fields,
+but it adds code size and slows short `std::string` calls. A call can choose another policy
 as a template argument; the output is identical under every policy.
 
 ```cpp
