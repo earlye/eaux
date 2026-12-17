@@ -96,3 +96,14 @@ Not part of this issue.
   current per-field float conversion.
 - `c++/text/static_format/include/eaux/text/static_format/detail/parse.hpp`: the format-string
   parser that the new syntax would extend.
+
+## Grill Log
+
+### 2026-12-17
+
+- Q: Should tables always round like `to_chars`, with no rounding key? — A: Yes. The existing
+  `format_fixed` already breaks ties with an FMA error term, and the rounding is branchless, so
+  there is no cost to being exact. No spec key is needed. Values that the fast path can't take
+  (NaN, inf, too wide, scaled value at or above 1e15) go to the fallback.
+- Side finding: the digit stage after rounding is scalar. Tracked separately in
+  `issues/issue-01a285bb-5007-72aa-ac53-d417791bc604-static-format-vector-digit-stage.md`.
