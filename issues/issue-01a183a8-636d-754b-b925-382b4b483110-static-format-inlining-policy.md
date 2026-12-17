@@ -78,3 +78,4 @@ calls, may not. Early raised whether this should be tunable.
 ### 2026-12-17
 
 - Q: Scope of the first fix? — A: Build the policy type (two bitfields, role-named bits, static_assert on both), the per-call override on `to` and on a `std::string`-returning form, and the output-equivalence tests under several policies. Default equals today (glue forced inline). Defer the per-format-string default, the `[[gnu::flatten]]` benchmark and the README benchmark updates to follow-up issues.
+- Q: Which bits in the first version? — A: Two, matching the sites forced inline today: `render` (to, render, segment lambda) and `float_field` (write_float). Each has a force-inline and a force-out-of-line flag. SIMD path left out of the policy. Default = both inline flags set (today's behaviour). More bits are added only when a site needs them.
