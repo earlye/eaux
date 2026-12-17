@@ -23,6 +23,7 @@ if(EAUX_BUILD_TESTS)
       tests/text_test.cpp
       tests/user_type_test.cpp
       tests/output_test.cpp
+      tests/inlining_test.cpp
       tests/float_chars_test.cpp
       tests/simd_test.cpp
     LIBRARIES eaux::text::static_format)
