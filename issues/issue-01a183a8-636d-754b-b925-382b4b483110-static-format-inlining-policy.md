@@ -72,3 +72,9 @@ calls, may not. Early raised whether this should be tunable.
 - `c++/text/static_format/README.md`: the benchmark tables and the forced-inlining trade-off
   paragraph.
 - `c++/text/static_format/docs/adr/0003-vendored-float-conversion.md`
+
+## Grill Log
+
+### 2026-12-17
+
+- Q: Scope of the first fix? — A: Build the policy type (two bitfields, role-named bits, static_assert on both), the per-call override on `to` and on a `std::string`-returning form, and the output-equivalence tests under several policies. Default equals today (glue forced inline). Defer the per-format-string default, the `[[gnu::flatten]]` benchmark and the README benchmark updates to follow-up issues.
