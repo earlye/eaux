@@ -154,7 +154,9 @@ void write_brace_user(Sink& sink, T const& value) {
 template <field_spec Spec, std::size_t Arg, fixed_string Raw, inlining::policy P, class Sink, class T>
 void write_argument(Sink& sink, T const& value) {
   if constexpr (Spec.syn == syntax::printf) {
-    if constexpr (printf_argument<Arg + 1, Spec.conversion, Spec.ascii_only, T>()) write_printf<Spec, Raw, P>(sink, value);
+    if constexpr (printf_argument<Arg + 1, Spec.conversion, Spec.ascii_only, T>()) {
+      write_printf<Spec, Raw, P>(sink, value);
+    }
   } else if constexpr (brace_builtin<T>) {
     constexpr bool arithmetic = Spec.sign_mode != sign::none || Spec.alternate || Spec.zero;
     if constexpr (brace_builtin_argument<Arg, Spec.conversion, T, Spec.std_error, arithmetic,

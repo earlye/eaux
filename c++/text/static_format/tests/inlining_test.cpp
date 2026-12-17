@@ -53,11 +53,9 @@ TEST_CASE("each single flag produces the default output") {
   check_policy<inlining::policy{.outline_render = true, .inline_float_field = true}>();
 }
 
-TEST_CASE("the default policy is all_inline") {
-  static_assert(inlining::all_inline.inline_render && inlining::all_inline.inline_float_field);
-  static_assert(!inlining::all_inline.outline_render && !inlining::all_inline.outline_float_field);
-  CHECK("{}"_bfmt.str(5) == "{}"_bfmt.str<inlining::all_inline>(5));
-}
+static_assert(inlining::default_policy == inlining::all_inline);
+static_assert(inlining::all_inline.inline_render && inlining::all_inline.inline_float_field);
+static_assert(!inlining::all_inline.outline_render && !inlining::all_inline.outline_float_field);
 
 TEST_CASE("a policy is valid unless a site has both flags") {
   static_assert(inlining::valid(inlining::all_inline));
