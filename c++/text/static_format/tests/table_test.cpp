@@ -3,14 +3,16 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
-#include <cstring>
+#include <cstdint>
 #include <iterator>
 #include <limits>
 #include <optional>
 #include <random>
+#include <ranges>
 #include <span>
 #include <string>
 #include <vector>
@@ -111,13 +113,19 @@ TEST_CASE("table: equal columns match per-cell formatting at every length") {
 TEST_CASE("table: ragged columns fill the missing cells") {
   for (std::size_t n = 0; n <= 20; ++n) {
     for (std::size_t m = 0; m <= 20; m += 3) {
-      auto const a = pool(n, 300 + n);
-      auto const b = pool(m, 400 + m);
+      // The columns are spans over longer buffers that hold distinctive values past the end, so
+      // a read beyond a column shows in the output.
+      auto const long_a = pool(40, 300 + n);
+      auto const long_b = pool(40, 400 + m);
+      std::vector<double> const a(long_a.begin(), long_a.begin() + static_cast<std::ptrdiff_t>(n));
+      std::vector<double> const b(long_b.begin(), long_b.begin() + static_cast<std::ptrdiff_t>(m));
+      std::span<double const> const span_a(long_a.data(), n);
+      std::span<double const> const span_b(long_b.data(), m);
       auto const expected = two_columns(a, b);
       std::size_t overflowed = 0;
-      CHECK(run(two.row_data(a, b), &overflowed) == expected.text);
+      CHECK(run(two.row_data(span_a, span_b), &overflowed) == expected.text);
       CHECK(overflowed == expected.overflowed);
-      CHECK(two.row_data(a, b).row_count() == std::max(n, m));
+      CHECK(two.row_data(span_a, span_b).row_count() == std::max(n, m));
     }
   }
 }
@@ -142,18 +150,19 @@ TEST_CASE("table: a value that does not fit fills the field, and is counted") {
   std::vector<double> const b = {1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 12345678901.0};
   std::size_t overflowed = 0;
   auto const text = run(two.row_data(a, b), &overflowed);
-  CHECK(text ==
-        "   1.000|      1.00\n"
-        "________|      2.00\n"
-        "________|      3.00\n"
-        "________|      4.00\n"
-        "________|      5.00\n"
-        "________|      6.00\n"
-        "________|      7.00\n"
-        "   2.000|__________\n");
+  std::string expected =
+      "   1.000|      1.00\n"
+      "________|      2.00\n"
+      "________|      3.00\n"
+      "________|      4.00\n"
+      "________|      5.00\n"
+      "________|      6.00\n"
+      "________|      7.00\n"
+      "   2.000|__________\n";
+  CHECK(text == expected);
   CHECK(overflowed == 7);
-  CHECK(run(two.row_data(a, b).overflow_fill('#')).find('#') != std::string::npos);
-  CHECK(run(two.row_data(a, b).overflow_fill('#')).find('_') == std::string::npos);
+  std::ranges::replace(expected, '_', '#');
+  CHECK(run(two.row_data(a, b).overflow_fill('#')) == expected);
 }
 
 TEST_CASE("table: NaN and infinity print as text unless the field is too narrow") {
@@ -213,7 +222,8 @@ TEST_CASE("table: limit caps the rows") {
 }
 
 TEST_CASE("table: a column without a size is read up to the limit") {
-  std::vector<double> const a = pool(12, 21);
+  // The column holds exactly the nine elements that the limit allows.
+  std::vector<double> const a = pool(9, 21);
   std::ranges::subrange<double const*, std::unreachable_sentinel_t> const unsized(a.data(), std::unreachable_sentinel);
   static_assert(std::ranges::contiguous_range<decltype(unsized)>);
   static_assert(!std::ranges::sized_range<decltype(unsized)>);
@@ -247,7 +257,8 @@ TEST_CASE("table: header and footer without arguments need no data") {
 }
 
 TEST_CASE("table: fields that take the scalar path") {
-  // A zero flag, left alignment, a plus sign and a one-digit precision are not on the vector path.
+  // A zero flag (`08.3f`), left alignment (`<9.2f`), a plus sign (`+9.1f`) and precision zero
+  // (`*>7.0f`) keep a field off the vector path.
   auto const fmt = table().rows("{:08.3f}|{:<9.2f}|{:+9.1f}|{:*>7.0f}\n"_bfmt);
   auto const a = pool(19, 31);
   auto const b = pool(19, 32);

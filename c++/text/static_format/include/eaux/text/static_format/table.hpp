@@ -116,8 +116,8 @@ template <class C>
 concept float_column = std::ranges::contiguous_range<C> &&
                        (std::same_as<column_value<C>, float> || std::same_as<column_value<C>, double>);
 
-// The write side of one cell, bounded to the field: anything past the width is dropped, and the
-// size tells the caller whether the rendering was the width exactly.
+// Receives the text of one cell. Bytes past the field width are dropped, but size still counts
+// them, so size == width means the text fit exactly.
 struct cell_sink {
   char* out;
   std::size_t width;
@@ -327,10 +327,10 @@ class bound_table {
 
   template <class... Cols>
   static constexpr void check_columns(std::tuple<Cols const&...> const*) {
-    static_assert((std::ranges::contiguous_range<Cols> && ...),
+    static_assert((std::ranges::contiguous_range<Cols const> && ...),
                   "static_format table: a column must be a std::ranges::contiguous_range (std::vector, std::array, std::span or a C array)");
-    static_assert((float_column<Cols> && ...), "static_format table: a column must hold float or double");
-    static_assert(HasLimit || (std::ranges::sized_range<Cols> && ...),
+    static_assert((float_column<Cols const> && ...), "static_format table: a column must hold float or double");
+    static_assert(HasLimit || (std::ranges::sized_range<Cols const> && ...),
                   "static_format table: a column that is not a std::ranges::sized_range needs limit(n)");
     static_assert(Rows::arguments == sizeof...(Cols),
                   "static_format table: the number of columns given to row_data must equal the arguments of the row format");
@@ -338,7 +338,7 @@ class bound_table {
 
   static constexpr bool is_valid = [] {
     if constexpr (row_format<Rows> && !std::same_as<R, unset>) {
-      return fields_fixed<Rows>() && fields_float<Rows>() && layout<Rows>::count > 0;
+      return fields_fixed<Rows>() && fields_float<Rows>() && Rows::arguments > 0;
     } else {
       return false;
     }
@@ -356,6 +356,7 @@ class bound_table {
     static_assert(!std::same_as<F, unset> || Footer::arguments == 0,
                   "static_format table: the footer format takes arguments, so footer_data is required");
     if constexpr (row_format<Rows> && !std::same_as<R, unset>) {
+      static_assert(Rows::arguments > 0, "static_format table: the row format must have at least one field");
       static_assert(fields_fixed<Rows>(), "static_format table: every field of the row format must have a fixed width, such as {:8.3f} or %8.3f");
       static_assert(fields_float<Rows>(), "static_format table: every field of the row format must be a %f field (float or double) with a one-byte fill");
       check_columns(static_cast<R const*>(nullptr));

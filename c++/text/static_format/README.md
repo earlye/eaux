@@ -125,12 +125,13 @@ for (auto const& t : tables) {
   arguments needs its data call.
 - The row format is an ordinary one-row format in either syntax. It includes its own line ending.
   Columns are the arguments of `row_data`, one per argument of the row format (a field may repeat
-  a column with `{0}` or `%1$f`). The grammar is unchanged.
+  a column with `{0}` or `%1$f`).
 - Every field of the row format must be a `%f` field (`f` or `F`, `float` or `double` column) with a
   width and a one-byte fill, so every row has the same length. Integer and string fields are not
-  supported. Fields with the vector path's spec (no `0` or `#` flag, no `+` or space, left
-  alignment excluded) round in vector lanes with the same code as `simd_to`; every other field
-  goes through the scalar formatter. The output matches `to()` byte for byte.
+  supported. A field that meets the `simd_spec` conditions (no `0` or `#` flag, no `+` or space,
+  no left alignment, precision from 1 to 12, and a width of at least precision + 2) rounds in
+  vector lanes with the same code as `simd_to`; every other field goes through the scalar
+  formatter. The output matches `to()` byte for byte.
 - A column must be a `std::ranges::contiguous_range` (`std::vector`, `std::array`, `std::span`, a
   C array), and a `std::ranges::sized_range` unless `.limit(n)` is given (an unsized column is then
   read up to `n` elements). `std::list`, `std::deque` and `std::vector<bool>` are rejected with a
@@ -139,10 +140,9 @@ for (auto const& t : tables) {
 - The row count is the length of the longest column, capped by `.limit(n)`. A cell below the end of
   its column is filled across the whole field with the missing fill, `'-'` by default
   (`.missing_fill(c)`). Nothing is read past the end of a column. Missing cells are not counted.
-- A value that does not fit its field (too many digits, or a scaled value of 1e15 or more) fills the
-  whole field with the overflow fill, `'_'` by default (`.overflow_fill(c)`), so rows keep their
-  length. NaN and infinity print as `nan`, `inf` and `-inf` unless the field is narrower than that
-  text, which is an overflow.
+- A value whose text is wider than the field fills the whole field with the overflow fill, `'_'`
+  by default (`.overflow_fill(c)`), so rows keep their length. NaN and infinity print as `nan`,
+  `inf`, `-inf` and `-nan` unless the field is narrower than that text, which is an overflow.
 - `.to(out)` returns the number of overflowed cells (0 means clean). `.write(out)` also returns the
   end: `{out, overflowed}`. With a contiguous `out`, the buffer must hold the header, `row_count()` times
   the row length in bytes, and the footer. Other output iterators work too.
@@ -155,7 +155,8 @@ builds it. Each case writes into a preallocated buffer; the `string_` cases retu
 `%10.4f`), and `row_ascii` passes the labels as `ascii_string_view`. The shortest `{}`, `%g` and
 `%e` cases and the float batch take 17-digit values from 1e-9 to 1e9; the batch writes 16 lines
 of `"%.6e %g %10.4f\n"` (48 float fields) per call. printf has no shortest form, so `_pfmt` and
-snprintf have no shortest case.
+snprintf have no shortest case. The table cases format 1024 rows of three `{:10.3f}` columns:
+`table1024x3_table` uses `table()` and `table1024x3_simd_rows` calls `simd_to` once per row.
 
 `bench/bench.jsonl` is the benchmark history: one JSON object per commit, compiler and case,
 with the host, the compiler, whether the run was pinned, and each contender's median ns.

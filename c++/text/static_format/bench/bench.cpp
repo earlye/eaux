@@ -242,17 +242,21 @@ BENCHMARK(long_row<true>)->Name("row128_simd_pfmt");
 // A table of three columns and 1024 rows: the table formatter against simd_to row by row.
 constexpr std::size_t table_rows = 1024;
 
+// Values stay below 1e5 in magnitude, so every {:10.3f} cell takes the vector path and fits.
 struct columns {
   std::vector<double> a, b, c;
 };
+
+constexpr auto table_row_format = "{:10.3f} {:10.3f} {:10.3f}\n"_bfmt;
+constexpr std::size_t table_row_length = 3 * 10 + 2 + 1;
 
 columns const& table_columns() {
   static columns const cols = [] {
     columns r;
     for (std::size_t i = 0; i < table_rows; ++i) {
-      r.a.push_back(data().doubles[i % table_size] * 1e3);
-      r.b.push_back(data().doubles[(i + 7) % table_size] * 1e3);
-      r.c.push_back(data().doubles[(i + 13) % table_size] * 1e3);
+      r.a.push_back(data().doubles[i % table_size] * 50.0);
+      r.b.push_back(data().doubles[(i + 7) % table_size] * 50.0);
+      r.c.push_back(data().doubles[(i + 13) % table_size] * 50.0);
     }
     return r;
   }();
@@ -261,8 +265,8 @@ columns const& table_columns() {
 
 void table_columns_table(benchmark::State& state) {
   auto const& cols = table_columns();
-  static std::vector<char> buffer(table_rows * 36);
-  auto const fmt = eaux::text::static_format::table().rows("{:10.3f} {:10.3f} {:10.3f}\n"_bfmt);
+  static std::vector<char> buffer(table_rows * table_row_length);
+  auto const fmt = eaux::text::static_format::table().rows(table_row_format);
   for (auto _ : state) {
     auto result = fmt.row_data(cols.a, cols.b, cols.c).to(buffer.data());
     benchmark::DoNotOptimize(result);
@@ -273,8 +277,8 @@ BENCHMARK(table_columns_table)->Name("table1024x3_table");
 
 void table_columns_rows(benchmark::State& state) {
   auto const& cols = table_columns();
-  static std::vector<char> buffer(table_rows * 36);
-  constexpr auto format = "{:10.3f} {:10.3f} {:10.3f}\n"_bfmt;
+  static std::vector<char> buffer(table_rows * table_row_length);
+  constexpr auto format = table_row_format;
   for (auto _ : state) {
     char* out = buffer.data();
     for (std::size_t i = 0; i < table_rows; ++i) out = format.simd_to(out, cols.a[i], cols.b[i], cols.c[i]);
