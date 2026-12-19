@@ -25,6 +25,7 @@ if(EAUX_BUILD_TESTS)
       tests/output_test.cpp
       tests/float_chars_test.cpp
       tests/simd_test.cpp
+      tests/table_test.cpp
     LIBRARIES eaux::text::static_format)
   target_compile_options(eaux_text_static_format_tests PRIVATE ${EAUX_STATIC_FORMAT_SIMD_FLAGS})
   # Depth limits below the stress test's 64 arguments and 129 segments: recursing per argument
