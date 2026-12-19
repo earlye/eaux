@@ -117,5 +117,13 @@ Not part of this issue.
   returns the count of overflowed cells (0 means clean). The sentinel character is a call-site
   parameter, default `_`. Early's principle: keep the format spec standard, so no new spec keys
   for this.
+- Q: What is the shape of the table call, and does the format-string grammar change? — A: No
+  grammar change. Early's builder shape, which replaces the issue's `{[}...{]}` idea:
+  `table().header("..."_bfmt, header-args...).rows("{:8.3f} {:8.3f}"_bfmt, columns...).footer("..."_bfmt, footer-args...).to(out)`.
+  Each section carries its own arguments, so there is nothing to disambiguate between scalar
+  and column arguments. Each step returns a new builder type so compile-time checks still work.
+  Header and footer are optional, rows are required. The builder holds columns by reference and
+  is meant to be used in one expression. `.to(out[, sentinel])` returns the overflow count. The
+  row format is a standard one-row format already accepted by `simd_to`, so it is reused as is.
 - Side finding: the digit stage after rounding is scalar. Tracked separately in
   `issues/issue-01a285bb-5007-72aa-ac53-d417791bc604-static-format-vector-digit-stage.md`.
