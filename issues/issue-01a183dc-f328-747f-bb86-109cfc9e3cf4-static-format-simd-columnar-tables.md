@@ -105,5 +105,13 @@ Not part of this issue.
   `format_fixed` already breaks ties with an FMA error term, and the rounding is branchless, so
   there is no cost to being exact. No spec key is needed. Values that the fast path can't take
   (NaN, inf, too wide, scaled value at or above 1e15) go to the fallback.
+- Q: What happens when a value doesn't fit its column? — A: Early's choice: the cell is filled
+  with a sentinel character (e.g. `_`) across the whole field. This replaces both candidate
+  policies in the issue (error with undefined contents, and truncation). The row length stays
+  fixed and the output is defined. The overflow test is already a vector compare, so a lane mask
+  could select the sentinel without a batch-wide fallback. NaN and infinity are not overflow:
+  they print as `nan`/`inf`/`-inf`, and only a column narrower than that text gets the sentinel.
+  Still open: how the caller learns that overflow happened (recommended: the call returns the
+  count of overflowed cells) and where the sentinel character is set.
 - Side finding: the digit stage after rounding is scalar. Tracked separately in
   `issues/issue-01a285bb-5007-72aa-ac53-d417791bc604-static-format-vector-digit-stage.md`.
