@@ -113,5 +113,9 @@ Not part of this issue.
   they print as `nan`/`inf`/`-inf`, and only a column narrower than that text gets the sentinel.
   Still open: how the caller learns that overflow happened (recommended: the call returns the
   count of overflowed cells) and where the sentinel character is set.
+- Q: How does the caller learn about overflow, and where is the sentinel set? — A: The call
+  returns the count of overflowed cells (0 means clean). The sentinel character is a call-site
+  parameter, default `_`. Early's principle: keep the format spec standard, so no new spec keys
+  for this.
 - Side finding: the digit stage after rounding is scalar. Tracked separately in
   `issues/issue-01a285bb-5007-72aa-ac53-d417791bc604-static-format-vector-digit-stage.md`.
