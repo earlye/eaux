@@ -125,5 +125,13 @@ Not part of this issue.
   Header and footer are optional, rows are required. The builder holds columns by reference and
   is meant to be used in one expression. `.to(out[, sentinel])` returns the overflow count. The
   row format is a standard one-row format already accepted by `simd_to`, so it is reused as is.
+- Q: What is the row count, and what happens when columns have different lengths? — A: Early:
+  the data is structure-of-arrays, so columns may legitimately end at different rows (this is
+  not a caller bug). The row count is the length of the longest column, optionally capped by
+  `.limit(n)` (required for unsized columns). A cell with no data is filled across the whole
+  field with a "missing" sentinel, selectable at the call site, default `-`, separate from the
+  overflow sentinel `_`. Missing cells are not counted in the overflow count. Reads never go
+  past the end of a column. Rows where every column has data use the vector path; the tail rows
+  where some column has ended may start on a scalar path.
 - Side finding: the digit stage after rounding is scalar. Tracked separately in
   `issues/issue-01a285bb-5007-72aa-ac53-d417791bc604-static-format-vector-digit-stage.md`.
