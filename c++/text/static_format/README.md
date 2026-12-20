@@ -94,6 +94,59 @@ fmt's fixed-precision digits (ADR 0003), which write exactly what `std::to_chars
 output is always "C"-locale and needs no dependency. MSVC builds need
 `/utf-8`, which the CMake target adds. See `docs/adr/`.
 
+## Tables
+
+`#include <eaux/text/static_format/table.hpp>` formats data stored as one container per column
+(structure of arrays) as a header, a line per row and a footer, in one call. The formats are
+compile-time constants, so they are built once; the data is bound on each call.
+
+```cpp
+#include <eaux/text/static_format/table.hpp>
+
+using namespace eaux::text::static_format;       // table()
+using namespace eaux::text::static_format::literals;
+
+struct s { std::vector<double> a, b, c; };       // row i is a[i], b[i], c[i]
+
+auto const fmt = table()
+    .header("{:>8} {:>8} {:>8}\n"_bfmt)
+    .rows("{:8.3f} {:8.3f} {:8.3f}\n"_bfmt)
+    .footer("{} rows\n"_bfmt);
+
+for (auto const& t : tables) {
+  std::size_t const overflowed =
+      fmt.header_data("a", "b", "c").row_data(t.a, t.b, t.c).footer_data(t.a.size()).to(buffer);
+}
+```
+
+- `fmt` holds only formats. `header_data`, `row_data` and `footer_data` return a short-lived object
+  that holds references to the data, meant for one expression. They can be called in any order.
+  `header` and `footer` are optional, and `rows` is required. A header or footer format with
+  arguments needs its data call.
+- The row format is an ordinary one-row format in either syntax. It includes its own line ending.
+  Columns are the arguments of `row_data`, one per argument of the row format (a field may repeat
+  a column with `{0}` or `%1$f`).
+- Every field of the row format must be a `%f` field (`f` or `F`, `float` or `double` column) with a
+  width and a one-byte fill, so every row has the same length. Integer and string fields are not
+  supported. A field that meets the `simd_spec` conditions (no `0` or `#` flag, no `+` or space,
+  no left alignment, precision from 1 to 12, and a width of at least precision + 2) rounds in
+  vector lanes with the same code as `simd_to`; every other field goes through the scalar
+  formatter. The output matches `to()` byte for byte.
+- A column must be a `std::ranges::contiguous_range` (`std::vector`, `std::array`, `std::span`, a
+  C array), and a `std::ranges::sized_range` unless `.limit(n)` is given (an unsized column is then
+  read up to `n` elements). `std::list`, `std::deque` and `std::vector<bool>` are rejected with a
+  `static_assert`, as are a missing `rows`, a column count that differs from the row format's
+  arguments, and a row field that is not a fixed-width `%f`.
+- The row count is the length of the longest column, capped by `.limit(n)`. A cell below the end of
+  its column is filled across the whole field with the missing fill, `'-'` by default
+  (`.missing_fill(c)`). Nothing is read past the end of a column. Missing cells are not counted.
+- A value whose text is wider than the field fills the whole field with the overflow fill, `'_'`
+  by default (`.overflow_fill(c)`), so rows keep their length. NaN and infinity print as `nan`,
+  `inf`, `-inf` and `-nan` unless the field is narrower than that text, which is an overflow.
+- `.to(out)` returns the number of overflowed cells (0 means clean). `.write(out)` also returns the
+  end: `{out, overflowed}`. With a contiguous `out`, the buffer must hold the header, `row_count()` times
+  the row length in bytes, and the footer. Other output iterators work too.
+
 ## Benchmarks
 
 `make bench` (from `c++/`) builds `bench/` optimized with each compiler and runs it. CI only
@@ -102,7 +155,8 @@ builds it. Each case writes into a preallocated buffer; the `string_` cases retu
 `%10.4f`), and `row_ascii` passes the labels as `ascii_string_view`. The shortest `{}`, `%g` and
 `%e` cases and the float batch take 17-digit values from 1e-9 to 1e9; the batch writes 16 lines
 of `"%.6e %g %10.4f\n"` (48 float fields) per call. printf has no shortest form, so `_pfmt` and
-snprintf have no shortest case.
+snprintf have no shortest case. The table cases format 1024 rows of three `{:10.3f}` columns:
+`table1024x3_table` uses `table()` and `table1024x3_simd_rows` calls `simd_to` once per row.
 
 `bench/bench.jsonl` is the benchmark history: one JSON object per commit, compiler and case,
 with the host, the compiler, whether the run was pinned, and each contender's median ns.

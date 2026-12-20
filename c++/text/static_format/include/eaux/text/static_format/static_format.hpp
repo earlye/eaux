@@ -61,6 +61,14 @@ class compiled_format {
 
   static constexpr std::string_view source() noexcept { return S.view(); }
 
+  // The parsed form, for table.hpp: the segments, the literal text they index, and whether a
+  // field can take the vector path (simd_spec: a %f field with a one-byte fill, no `0` or `#`
+  // flag, no `+` or space, no left alignment, precision 1-12 and width >= precision + 2).
+  static constexpr std::size_t segment_count = info.segments;
+  static constexpr auto const& parsed_format() noexcept { return parsed; }
+  static constexpr bool simd_field(detail::field_spec const& spec) noexcept { return simd_spec(spec); }
+  static constexpr std::size_t simd_field_precision(detail::field_spec const& spec) noexcept { return simd_precision(spec); }
+
   template <class... Args>
   std::string operator()(Args const&... args) const {
     detail::string_sink sink;

@@ -2,6 +2,7 @@
 // is no pass/fail bar. Each workload writes into a preallocated buffer, and a second set returns
 // std::string. Inputs rotate through small tables so nothing folds to a constant.
 #include <eaux/text/static_format/static_format.hpp>
+#include <eaux/text/static_format/table.hpp>
 
 #include <benchmark/benchmark.h>
 #include <fmt/compile.h>
@@ -15,6 +16,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 using namespace eaux::text::static_format::literals;
 using eaux::text::ascii_string_view;
@@ -236,6 +238,55 @@ void long_row(benchmark::State& state) {
 }
 BENCHMARK(long_row<false>)->Name("row128_pfmt");
 BENCHMARK(long_row<true>)->Name("row128_simd_pfmt");
+
+// A table of three columns and 1024 rows: the table formatter against simd_to row by row.
+constexpr std::size_t table_rows = 1024;
+
+// Values stay below 1e5 in magnitude, so every {:10.3f} cell takes the vector path and fits.
+struct columns {
+  std::vector<double> a, b, c;
+};
+
+constexpr auto table_row_format = "{:10.3f} {:10.3f} {:10.3f}\n"_bfmt;
+constexpr std::size_t table_row_length = 3 * 10 + 2 + 1;
+
+columns const& table_columns() {
+  static columns const cols = [] {
+    columns r;
+    for (std::size_t i = 0; i < table_rows; ++i) {
+      r.a.push_back(data().doubles[i % table_size] * 50.0);
+      r.b.push_back(data().doubles[(i + 7) % table_size] * 50.0);
+      r.c.push_back(data().doubles[(i + 13) % table_size] * 50.0);
+    }
+    return r;
+  }();
+  return cols;
+}
+
+void table_columns_table(benchmark::State& state) {
+  auto const& cols = table_columns();
+  static std::vector<char> buffer(table_rows * table_row_length);
+  auto const fmt = eaux::text::static_format::table().rows(table_row_format);
+  for (auto _ : state) {
+    auto result = fmt.row_data(cols.a, cols.b, cols.c).to(buffer.data());
+    benchmark::DoNotOptimize(result);
+    benchmark::DoNotOptimize(buffer.data());
+  }
+}
+BENCHMARK(table_columns_table)->Name("table1024x3_table");
+
+void table_columns_rows(benchmark::State& state) {
+  auto const& cols = table_columns();
+  static std::vector<char> buffer(table_rows * table_row_length);
+  constexpr auto format = table_row_format;
+  for (auto _ : state) {
+    char* out = buffer.data();
+    for (std::size_t i = 0; i < table_rows; ++i) out = format.simd_to(out, cols.a[i], cols.b[i], cols.c[i]);
+    benchmark::DoNotOptimize(out);
+    benchmark::DoNotOptimize(buffer.data());
+  }
+}
+BENCHMARK(table_columns_rows)->Name("table1024x3_simd_rows");
 
 // Returning std::string.
 BENCH(string_hex_std_format, std::format("0x{:02X}", d.bytes[k]));
