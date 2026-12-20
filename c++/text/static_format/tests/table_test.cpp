@@ -188,8 +188,11 @@ TEST_CASE("table: NaN and infinity print as text unless the field is too narrow"
 TEST_CASE("table: float and double columns") {
   auto const a = pool(23, 7);
   auto const b = pool(23, 8);
-  std::vector<float> fa(a.begin(), a.end());
-  std::vector<float> fb(b.begin(), b.end());
+  auto const to_float = [](double v) { return static_cast<float>(v); };
+  std::vector<float> fa(a.size());
+  std::vector<float> fb(b.size());
+  std::ranges::transform(a, fa.begin(), to_float);
+  std::ranges::transform(b, fb.begin(), to_float);
   std::vector<double> const da(fa.begin(), fa.end());
   std::vector<double> const db(fb.begin(), fb.end());
   // A float formats as its exact value, so float columns match the double columns that hold the
