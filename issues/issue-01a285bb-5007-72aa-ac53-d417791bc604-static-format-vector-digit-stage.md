@@ -20,15 +20,14 @@ The goal is to move the digit stage into vector registers as well, so a batch of
 converted with the same instructions across all lanes. This matters most for the columnar-table
 work, where a column is a long run of same-spec values.
 
-## Open questions
+## Plan (from the grill)
 
-- Whether the scalar digit stage is actually the bottleneck. This needs a profile or a benchmark
-  that isolates it (`bench/bench.cpp` has `row_simd_pfmt` and related cases).
-- Which technique to use for the vector conversion. Not yet chosen.
-- NEON (2 lanes of double) and AVX2 (4 lanes) have different widths and different integer
-  instructions, so the stage may need a separate implementation for each.
-- The output must stay byte-identical to `to()`; `tests/simd_test.cpp` already runs differential
-  tests of `simd_to` against `to`.
+1. Skip converting the high 8 digits at compile time when `Width <= 9`, and measure it alone.
+2. Write a vector digit stage for both NEON (arm64) and AVX2 (x86_64).
+3. The caller chooses the vector or the scalar digit stage through a policy, so that they can
+   benchmark on their own hardware. There is no speedup bar for merging.
+4. Report benchmarks: NEON measured locally, AVX2 on a CI x86_64 runner.
+5. Output must stay byte-identical to `to()` (differential tests in `tests/simd_test.cpp`).
 
 ## Relevant files
 
@@ -43,3 +42,5 @@ work, where a column is a long run of same-spec values.
 
 - Measured first (Apple M4 Max, NEON; AVX2 not measured): the scalar digit stage is about 4.8 of 6.2 ns per value in `format_fixed<10,4>` (78%), and 68-84% of the SIMD benchmarks in `bench/bench.cpp`. The `z0 != 0` ternary compiles to a real branch.
 - Q: What result justifies merging a vector digit stage? — A: First skip converting the high 8 digits at compile time when `Width <= 9`, and measure. Then prototype the NEON digit stage. Merge the NEON stage only if it makes the column-table benchmark at least 1.3x faster than the result of the first step; otherwise keep just the first change and record the numbers here.
+- Q: Should this issue include an AVX2 digit stage, or only NEON? — A: Include it. AVX2 can be measured through CI; less accurate than local hardware, but good enough.
+- (Raised by the user) The 1.3x merge bar above is dropped. The choice between the vector and the scalar digit stage is a policy that the caller selects, so that they can benchmark on their own hardware.
