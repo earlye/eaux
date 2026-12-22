@@ -48,3 +48,20 @@ work, where a column is a long run of same-spec values.
 - Q: Should this issue include an AVX2 digit stage, or only NEON? — A: Include it. AVX2 can be measured through CI; less accurate than local hardware, but good enough.
 - (Raised by the user) The 1.3x merge bar above is dropped. The choice between the vector and the scalar digit stage is a policy that the caller selects, so that they can benchmark on their own hardware.
 - Q: Which policy is the default, and is the template-argument shape right? — A: `scalar_digits` is the default.
+
+## Results
+
+Apple M4 Max (NEON), macOS 15, Apple clang 17.0, CMake Release, Google Benchmark 1.10.0,
+unpinned (macOS has no CPU affinity), median ns of 10 repetitions. Each run had some background
+load (1-minute load average 2 to 4), so differences of a few percent are noise.
+
+### Step 1: skip the high 8 digits when `Width <= 9` (commit `1301f24`)
+
+| benchmark | field | before | step 1 |
+|---|---|---:|---:|
+| `float_simd_pfmt` | `%8.3f` | 6.29 | 4.28 |
+| `row4_simd_pfmt` | `%8.3f` x4 | 24.3 | 15.9 |
+| `row128_simd_pfmt` | `%9.3f` x128 | 756 | 521 |
+| `row_simd_pfmt` | `%10.4f` x28, unaffected | 164 | 172 |
+| `table1024x3_table` | `{:10.3f}` x3, unaffected | 19262 | 19847 |
+| `table1024x3_simd_rows` | `{:10.3f}` x3, unaffected | 28023 | 28044 |
