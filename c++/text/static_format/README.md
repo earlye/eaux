@@ -164,8 +164,8 @@ std::string s = "{:8.3f}"_bfmt.str<inlining::compiler_decides>(x);
 A policy has four flags, an inline and an outline flag for each of two sites: `render` (`to`, the
 renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
 neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`
-(the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n` and
-`simd_to` always use the default.
+(the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n`, `simd_to`
+and `table()` always use the default.
 
 ## Benchmarks
 

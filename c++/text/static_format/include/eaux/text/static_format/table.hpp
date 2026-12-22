@@ -145,7 +145,7 @@ bool scalar_cell(char* field, F value, char overflow) {
     return false;
   }
   cell_sink sink{field, width};
-  write_float<Spec>(sink, value);
+  write_float<Spec, inlining::default_policy>(sink, value);
   if (sink.size != width) {
     std::memset(field, overflow, width);
     return false;
