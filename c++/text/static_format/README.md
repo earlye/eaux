@@ -149,7 +149,7 @@ for (auto const& t : tables) {
 
 ## Inlining policy
 
-The per-field glue is forced inline by default. That is fastest when a loop formats many fields,
+By default, the code that formats each field is forced inline. That is fastest when a loop formats many fields,
 but it adds code size and slows short `std::string` calls. A call can choose another policy
 as a template argument; the output is identical under every policy.
 
@@ -161,8 +161,8 @@ std::string s = "{:8.3f}"_bfmt.str<inlining::compiler_decides>(x);
 "{:8.3f}"_bfmt.to<inlining::policy{.outline_float_field = true}>(buffer, x);
 ```
 
-A policy has four flags, an inline and an outline flag for each of two sites: `render` (`to`, the
-renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
+A policy has four flags, an inline and an outline flag for each of two sites: `render` (the body
+of `to`, the renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
 neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`
 (the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n`, `simd_to`
 and `table()` always use the default.
@@ -238,8 +238,8 @@ replacement and the alternatives measured. The vendored conversion halves the co
 precision float field (`%8.3f` 48 to 20 ns, about 320 instructions where libstdc++ took 660)
 and puts static_format ahead of `FMT_COMPILE` there.
 
-`to`, `render`, `emit_all` and `write_float` are forced inline under the default inlining policy
-(`EAUX_STATIC_FORMAT_ALWAYS_INLINE`); the float conversion itself is not. Without the forced
+Under the default inlining policy, the code of `to`, `render`, `emit_all` and `write_float` is
+forced inline (`EAUX_STATIC_FORMAT_ALWAYS_INLINE`); the float conversion itself is not. Without the forced
 inlining, clang calls the renderer out of line in many-field callers. With it, the float batch is
 28% faster under clang and 17-21% under g++, and single fields stay within 3%. The cost is in
 the `std::string` results: g++'s mixed line is about 25% slower with `_bfmt` and 6% with

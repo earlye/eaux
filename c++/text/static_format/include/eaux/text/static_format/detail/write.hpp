@@ -1,9 +1,9 @@
 #pragma once
 
 #include <eaux/text/static_format/detail/float_chars.hpp>
-#include <eaux/text/static_format/detail/inlining.hpp>
 #include <eaux/text/static_format/detail/segment.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
+#include <eaux/text/static_format/inlining.hpp>
 #include <eaux/text/unicode/unicode.hpp>
 
 #include <algorithm>
@@ -311,6 +311,8 @@ EAUX_STATIC_FORMAT_ALWAYS_INLINE void write_float_body(Sink& sink, F value) {
   }
 }
 
+// One wrapper per float_field choice, because an attribute cannot depend on the policy: outlined
+// for outline_float_field, plain when the compiler decides.
 template <field_spec Spec, class Sink, std::floating_point F>
 EAUX_STATIC_FORMAT_NOINLINE void write_float_outlined(Sink& sink, F value) {
   write_float_body<Spec>(sink, value);

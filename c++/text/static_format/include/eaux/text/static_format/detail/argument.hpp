@@ -2,11 +2,11 @@
 
 #include <eaux/text/static_format/detail/diagnostics.hpp>
 #include <eaux/text/static_format/detail/fixed_string.hpp>
-#include <eaux/text/static_format/detail/inlining.hpp>
 #include <eaux/text/static_format/detail/segment.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/static_format/detail/types.hpp>
 #include <eaux/text/static_format/detail/write.hpp>
+#include <eaux/text/static_format/inlining.hpp>
 
 #include <cstdint>
 #include <format>

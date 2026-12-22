@@ -15,12 +15,12 @@
 #include <eaux/text/static_format/detail/argument.hpp>
 #include <eaux/text/static_format/detail/diagnostics.hpp>
 #include <eaux/text/static_format/detail/fixed_string.hpp>
-#include <eaux/text/static_format/detail/inlining.hpp>
 #include <eaux/text/static_format/detail/parse.hpp>
 #include <eaux/text/static_format/detail/segment.hpp>
 #include <eaux/text/static_format/detail/simd_float.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/static_format/detail/types.hpp>
+#include <eaux/text/static_format/inlining.hpp>
 #include <eaux/text/unicode/unicode.hpp>
 
 #include <algorithm>
@@ -73,14 +73,14 @@ class compiled_format {
   template <class... Args>
   std::string operator()(Args const&... args) const {
     detail::string_sink sink;
-    render(sink, args...);
+    render<inlining::default_policy>(sink, args...);
     return std::move(sink).take();
   }
 
-  // Like operator(), with the inlining `P` (see inlining.hpp).
+  // Like operator(), with inlining policy `P` (see inlining.hpp).
   template <inlining::policy P = inlining::default_policy, class... Args>
   std::string str(Args const&... args) const {
-    static_assert(inlining::valid(P), "inlining policy: a site is set to both inline and outline");
+    static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
     detail::string_sink sink;
     render<P>(sink, args...);
     return std::move(sink).take();
@@ -90,7 +90,7 @@ class compiled_format {
   // `P` is the inlining policy (see inlining.hpp).
   template <inlining::policy P = inlining::default_policy, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out to(Out out, Args const&... args) const {
-    static_assert(inlining::valid(P), "inlining policy: a site is set to both inline and outline");
+    static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
     if constexpr (P.inline_render) {
       return to_body<P>(std::move(out), args...);
     } else if constexpr (P.outline_render) {
@@ -107,7 +107,7 @@ class compiled_format {
   template <std::output_iterator<char const&> Out, class... Args>
   std::format_to_n_result<Out> to_n(Out out, std::iter_difference_t<Out> n, Args const&... args) const {
     detail::string_sink sink;
-    render(sink, args...);
+    render<inlining::default_policy>(sink, args...);
     std::string_view const all = sink.view();
     std::string_view const fits = all.substr(0, unicode::byte_prefix(all, n > 0 ? static_cast<std::size_t>(n) : 0));
     if constexpr (detail::char_contiguous<Out>) {
@@ -268,7 +268,7 @@ class compiled_format {
       sink.out += layout.total;
     } else {
       [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
-        (emit<Step.first + I>(sink, pack), ...);
+        (emit<Step.first + I, inlining::default_policy>(sink, pack), ...);
       }(std::make_index_sequence<Step.last - Step.first + 1>{});
     }
   }
@@ -297,7 +297,7 @@ class compiled_format {
     if constexpr (Step.count > 0) {
       emit_chunk<Step>(sink, pack);
     } else {
-      emit<Step.first>(sink, pack);
+      emit<Step.first, inlining::default_policy>(sink, pack);
     }
   }
 
@@ -321,7 +321,7 @@ class compiled_format {
     render_body<P>(sink, args...);
   }
 
-  template <inlining::policy P = inlining::default_policy, class Sink, class... Args>
+  template <inlining::policy P, class Sink, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render(Sink& sink, Args const&... args) {
     if constexpr (P.inline_render) {
       render_body<P>(sink, args...);
@@ -359,7 +359,7 @@ class compiled_format {
     }
   }
 
-  template <std::size_t I, inlining::policy P = inlining::default_policy, class Sink, class Pack>
+  template <std::size_t I, inlining::policy P, class Sink, class Pack>
   static void emit(Sink& sink, [[maybe_unused]] Pack const& pack) {
     constexpr detail::segment seg = parsed.segments[I];
     if constexpr (seg.kind == detail::segment_kind::literal) {

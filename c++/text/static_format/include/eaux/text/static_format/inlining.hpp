@@ -5,7 +5,7 @@ namespace eaux::text::static_format::inlining {
 
 // For each site, the inline flag forces it inline, the outline flag forces it out of line, and
 // neither leaves it to the compiler. Both flags of one site are rejected at compile time.
-//   render:      to (where used), render and emit_all
+//   render:      the body of to, render and emit_all
 //   float_field: write_float, the glue around the float conversion
 struct policy {
   bool inline_render = false;

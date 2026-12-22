@@ -2,6 +2,7 @@
 
 #include <doctest/doctest.h>
 
+#include <cstddef>
 #include <iterator>
 #include <string>
 #include <string_view>
@@ -36,6 +37,27 @@ void check_policy() {
   expect_same<P>("no fields"_bfmt);
 }
 
+struct move_only_appender {
+  using difference_type = std::ptrdiff_t;
+  std::string* out;
+
+  explicit move_only_appender(std::string& s) : out(&s) {}
+  move_only_appender(move_only_appender&&) = default;
+  move_only_appender& operator=(move_only_appender&&) = default;
+
+  move_only_appender& operator*() { return *this; }
+  move_only_appender& operator++() { return *this; }
+  move_only_appender& operator++(int) { return *this; }
+  void operator=(char c) { out->push_back(c); }
+};
+
+template <inlining::policy P>
+void check_move_only() {
+  std::string appended;
+  printf_format.to<P>(move_only_appender(appended), -42, 7u, "ab", 3.14159, 12345.678, 255u);
+  CHECK(appended == printf_format(-42, 7u, "ab", 3.14159, 12345.678, 255u));
+}
+
 }  // namespace
 
 TEST_CASE("presets produce the default output") {
@@ -54,13 +76,18 @@ TEST_CASE("each single flag produces the default output") {
 }
 
 static_assert(inlining::default_policy == inlining::all_inline);
-static_assert(inlining::all_inline.inline_render && inlining::all_inline.inline_float_field);
-static_assert(!inlining::all_inline.outline_render && !inlining::all_inline.outline_float_field);
+static_assert(inlining::all_inline == inlining::policy{.inline_render = true, .inline_float_field = true});
+static_assert(inlining::all_outline == inlining::policy{.outline_render = true, .outline_float_field = true});
+static_assert(inlining::compiler_decides == inlining::policy{});
 
-TEST_CASE("a policy is valid unless a site has both flags") {
-  static_assert(inlining::valid(inlining::all_inline));
-  static_assert(inlining::valid(inlining::all_outline));
-  static_assert(inlining::valid(inlining::compiler_decides));
-  static_assert(!inlining::valid({.inline_render = true, .outline_render = true}));
-  static_assert(!inlining::valid({.inline_float_field = true, .outline_float_field = true}));
+// A policy is valid unless a site has both flags.
+static_assert(inlining::valid(inlining::all_inline));
+static_assert(inlining::valid(inlining::all_outline));
+static_assert(inlining::valid(inlining::compiler_decides));
+static_assert(!inlining::valid({.inline_render = true, .outline_render = true}));
+static_assert(!inlining::valid({.inline_float_field = true, .outline_float_field = true}));
+
+TEST_CASE("to accepts a move-only output iterator") {
+  check_move_only<inlining::all_outline>();
+  check_move_only<inlining::compiler_decides>();
 }

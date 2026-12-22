@@ -15,10 +15,12 @@
 #define EAUX_STATIC_FORMAT_NOINLINE [[gnu::noinline]]
 #endif
 
-// Forces the per-call glue (to, render, emit_all, write_float) inline under the default inlining
-// policy (see inlining.hpp): in a caller that formats many fields the renderer otherwise crosses
-// clang's inline cost threshold and is called out of line. The float conversion itself is not
-// forced inline. MSVC has no lambda form; only the SIMD path's lambdas use that variant.
+// Forces the per-call glue inline. to, render, emit_all and write_float always carry it; the
+// inlining policy (see inlining.hpp) chooses whether the body behind each is forced inline, forced
+// out of line or left to the compiler. The default forces it inline: in a caller that formats many
+// fields the renderer otherwise crosses clang's inline cost threshold and is called out of line.
+// The float conversion itself is not forced inline. EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA is
+// used only by the SIMD path and expands to nothing on MSVC.
 #if defined(_MSC_VER) && !defined(__clang__)
 #define EAUX_STATIC_FORMAT_ALWAYS_INLINE __forceinline
 #define EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA
@@ -48,9 +50,9 @@ template <class Out>
 struct iterator_sink {
   Out out;
 
-  void put(std::string_view s) { out = std::copy(s.begin(), s.end(), std::move(out)); }
+  void put(std::string_view s) { out = std::ranges::copy(s, std::move(out)).out; }
   void put(char c) { *out++ = c; }
-  void fill(char c, std::size_t n) { out = std::fill_n(std::move(out), n, c); }
+  void fill(char c, std::size_t n) { out = std::ranges::fill_n(std::move(out), static_cast<std::iter_difference_t<Out>>(n), c); }
 };
 
 // Builds a std::string through a stack buffer, so a result that fits is constructed once at its

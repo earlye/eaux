@@ -1,4 +1,4 @@
-// expect: a site is set to both inline and outline
+// expect: render or float_field has both its inline and its outline flag set
 #include <eaux/text/static_format/static_format.hpp>
 
 using namespace eaux::text::static_format::literals;

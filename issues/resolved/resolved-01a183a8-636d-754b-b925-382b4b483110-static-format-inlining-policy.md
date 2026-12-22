@@ -33,11 +33,15 @@ calls, may not. Early raised whether this should be tunable.
   behaviour (both inline flags set). Presets `inlining::all_inline`, `all_outline`,
   `compiler_decides`; single bits via designated initializers. Both flags on one bit is a
   `static_assert` error.
-- Bits: `render` (to, render, segment lambda) and `float_field` (`write_float`). The SIMD path,
+- Bits: `render` (to, render, `emit_all`) and `float_field` (`write_float`). The SIMD path,
   `to_n` and `simd_to` are not part of the policy.
 - Tests: output tests run under several policies and must produce identical bytes.
 - Deferred to follow-up issues: per-format-string default, `[[gnu::flatten]]` benchmark, README
   benchmark updates, extra bits (`literal`, `int_conversion`, `text_measure`).
+  - `issues/issue-01a29bf6-891d-7151-b953-99065870e9d7-static-format-per-format-default-policy.md`
+  - `issues/issue-01a29bf6-8951-7340-af08-43d212b0056b-static-format-flatten-benchmark.md`
+  - `issues/issue-01a29bf6-8973-71f2-99b3-f1370e45d8b7-static-format-inlining-benchmarks.md`
+  - `issues/issue-01a29bf6-898a-7571-a60f-6368efbea96a-static-format-extra-policy-bits.md`
 
 ## Design discussed (superseded by Decided scope where they differ)
 
@@ -92,5 +96,5 @@ calls, may not. Early raised whether this should be tunable.
 ### 2026-12-17
 
 - Q: Scope of the first fix? — A: Build the policy type (four role-named bool flags, static_assert on both flags of a site), the per-call override on `to` and on a `std::string`-returning form, and the output-equivalence tests under several policies. Default equals today (glue forced inline). Defer the per-format-string default, the `[[gnu::flatten]]` benchmark and the README benchmark updates to follow-up issues.
-- Q: Which bits in the first version? — A: Two, matching the sites forced inline today: `render` (to, render, segment lambda) and `float_field` (write_float). Each has a force-inline and a force-out-of-line flag. SIMD path left out of the policy. Default = both inline flags set (today's behaviour). More bits are added only when a site needs them.
+- Q: Which bits in the first version? — A: Two, matching the sites forced inline today: `render` (to, render, `emit_all`) and `float_field` (write_float). Each has a force-inline and a force-out-of-line flag. SIMD path left out of the policy. Default = both inline flags set (today's behaviour). More bits are added only when a site needs them.
 - Q: Call syntax? — A: Policy is a structural struct of four bools (`inline_render`, `outline_render`, `inline_float_field`, `outline_float_field`) passed as a template argument: `fmt.to<policy>(out, args...)` and a new `fmt.str<policy>(args...)`. `to(out, ...)` and `operator()` keep the default. Presets `inlining::all_inline` (default), `all_outline`, `compiler_decides`; single bits via designated initializers. `to_n` and `simd_to` unchanged.
