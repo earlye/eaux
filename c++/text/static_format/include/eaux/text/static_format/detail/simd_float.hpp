@@ -159,15 +159,22 @@ inline bool format_fixed(double const* values, char* out) noexcept {
   // Comparisons with NaN are false, so NaN and infinity fail here too.
   if (!vec::all(vec::lt(r, vec::load(limit)))) return false;
 
-  auto const high = vec::floor(vec::div(r, vec::set1(1e8)));
-  auto const low = vec::fma(vec::sub(zero, high), vec::set1(1e8), r);
+  // A field of 9 or fewer characters holds r < 10^8, so the high 8 digits are always zero and are
+  // not converted.
+  constexpr bool has_high = Width > 9;
   alignas(32) double high_out[lanes];
   alignas(32) double low_out[lanes];
-  vec::store(high_out, high);
-  vec::store(low_out, low);
+  if constexpr (has_high) {
+    auto const high = vec::floor(vec::div(r, vec::set1(1e8)));
+    vec::store(high_out, high);
+    vec::store(low_out, vec::fma(vec::sub(zero, high), vec::set1(1e8), r));
+  } else {
+    vec::store(low_out, r);
+  }
 
   for (std::size_t k = 0; k < Count; ++k) {
-    std::uint64_t word[2] = {ascii8(static_cast<std::uint32_t>(high_out[k])), ascii8(static_cast<std::uint32_t>(low_out[k]))};
+    std::uint64_t word[2] = {0x3030303030303030ULL, ascii8(static_cast<std::uint32_t>(low_out[k]))};
+    if constexpr (has_high) word[0] = ascii8(static_cast<std::uint32_t>(high_out[k]));
     // The leading zeros of the 16 digits, but keep one integral digit.
     std::uint64_t const z0 = word[0] ^ 0x3030303030303030ULL;
     std::uint64_t const z1 = word[1] ^ 0x3030303030303030ULL;
