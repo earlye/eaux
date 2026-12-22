@@ -25,7 +25,10 @@ work, where a column is a long run of same-spec values.
 1. Skip converting the high 8 digits at compile time when `Width <= 9`, and measure it alone.
 2. Write a vector digit stage for both NEON (arm64) and AVX2 (x86_64).
 3. The caller chooses the vector or the scalar digit stage through a policy, so that they can
-   benchmark on their own hardware. There is no speedup bar for merging.
+   benchmark on their own hardware. There is no speedup bar for merging. The shape is a template
+   argument, `fmt.simd_to<simd::scalar_digits>(...)` or `fmt.simd_to<simd::vector_digits>(...)`,
+   and the table API's SIMD path takes the same parameter. `scalar_digits` is the default. On a
+   build without NEON or AVX2, both policies behave like `to()`.
 4. Report benchmarks: NEON measured locally, AVX2 on a CI x86_64 runner.
 5. Output must stay byte-identical to `to()` (differential tests in `tests/simd_test.cpp`).
 
@@ -44,3 +47,4 @@ work, where a column is a long run of same-spec values.
 - Q: What result justifies merging a vector digit stage? — A: First skip converting the high 8 digits at compile time when `Width <= 9`, and measure. Then prototype the NEON digit stage. Merge the NEON stage only if it makes the column-table benchmark at least 1.3x faster than the result of the first step; otherwise keep just the first change and record the numbers here.
 - Q: Should this issue include an AVX2 digit stage, or only NEON? — A: Include it. AVX2 can be measured through CI; less accurate than local hardware, but good enough.
 - (Raised by the user) The 1.3x merge bar above is dropped. The choice between the vector and the scalar digit stage is a policy that the caller selects, so that they can benchmark on their own hardware.
+- Q: Which policy is the default, and is the template-argument shape right? — A: `scalar_digits` is the default.
