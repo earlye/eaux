@@ -25,7 +25,25 @@ So the right amount of inlining differs by call site: a hot loop formatting many
 the glue inlined, while a program with many distinct format strings, or short `std::string`
 calls, may not. Early raised whether this should be tunable.
 
-## Design discussed (not settled)
+## Decided scope (first fix)
+
+- Policy struct of four bools (`inline_render`, `outline_render`, `inline_float_field`,
+  `outline_float_field`) as a template argument: `fmt.to<policy>(out, ...)` and a new
+  `fmt.str<policy>(...)`. `to(out, ...)` and `operator()` use the default, which equals today's
+  behaviour (both inline flags set). Presets `inlining::all_inline`, `all_outline`,
+  `compiler_decides`; single bits via designated initializers. Both flags on one bit is a
+  `static_assert` error.
+- Bits: `render` (to, render, `emit_all`) and `float_field` (`write_float`). The SIMD path,
+  `to_n` and `simd_to` are not part of the policy.
+- Tests: output tests run under several policies and must produce identical bytes.
+- Deferred to follow-up issues: per-format-string default, `[[gnu::flatten]]` benchmark, README
+  benchmark updates, extra bits (`literal`, `int_conversion`, `text_measure`).
+  - `issues/issue-01a29bf6-891d-7151-b953-99065870e9d7-static-format-per-format-default-policy.md`
+  - `issues/issue-01a29bf6-8951-7340-af08-43d212b0056b-static-format-flatten-benchmark.md`
+  - `issues/issue-01a29bf6-8973-71f2-99b3-f1370e45d8b7-static-format-inlining-benchmarks.md`
+  - `issues/issue-01a29bf6-898a-7571-a60f-6368efbea96a-static-format-extra-policy-bits.md`
+
+## Design discussed (superseded by Decided scope where they differ)
 
 - **Where the policy goes:** pass it as a compile-time argument per call, e.g.
   `.to<policy>(buf, ...)`, with a per-format-string default that the call can override. Early
@@ -72,3 +90,11 @@ calls, may not. Early raised whether this should be tunable.
 - `c++/text/static_format/README.md`: the benchmark tables and the forced-inlining trade-off
   paragraph.
 - `c++/text/static_format/docs/adr/0003-vendored-float-conversion.md`
+
+## Grill Log
+
+### 2026-12-17
+
+- Q: Scope of the first fix? — A: Build the policy type (four role-named bool flags, static_assert on both flags of a site), the per-call override on `to` and on a `std::string`-returning form, and the output-equivalence tests under several policies. Default equals today (glue forced inline). Defer the per-format-string default, the `[[gnu::flatten]]` benchmark and the README benchmark updates to follow-up issues.
+- Q: Which bits in the first version? — A: Two, matching the sites forced inline today: `render` (to, render, `emit_all`) and `float_field` (write_float). Each has a force-inline and a force-out-of-line flag. SIMD path left out of the policy. Default = both inline flags set (today's behaviour). More bits are added only when a site needs them.
+- Q: Call syntax? — A: Policy is a structural struct of four bools (`inline_render`, `outline_render`, `inline_float_field`, `outline_float_field`) passed as a template argument: `fmt.to<policy>(out, args...)` and a new `fmt.str<policy>(args...)`. `to(out, ...)` and `operator()` keep the default. Presets `inlining::all_inline` (default), `all_outline`, `compiler_decides`; single bits via designated initializers. `to_n` and `simd_to` unchanged.
