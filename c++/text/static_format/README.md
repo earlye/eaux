@@ -94,6 +94,28 @@ fmt's fixed-precision digits (ADR 0003), which write exactly what `std::to_chars
 output is always "C"-locale and needs no dependency. MSVC builds need
 `/utf-8`, which the CMake target adds. See `docs/adr/`.
 
+## SIMD
+
+`fmt.simd_to(out, args...)` writes what `to()` writes, byte for byte, and formats adjacent `%f`
+fields with a fixed width in vector registers (NEON on arm64, AVX2 with FMA on x86-64; the library
+never adds those flags to your build). It is opt-in: measure it on your values and hardware.
+
+Rounding always runs in vector lanes. You choose how the digits are then converted:
+
+```cpp
+namespace simd = eaux::text::static_format::simd;
+
+fmt.simd_to<simd::scalar_digits>(out, x, y);  // one value at a time; the default
+fmt.simd_to<simd::vector_digits>(out, x, y);  // in NEON or AVX2 registers
+
+table_fmt.row_data(a, b).to<simd::vector_digits>(out);     // tables take the same choice
+table_fmt.row_data(a, b).write<simd::vector_digits>(out);
+```
+
+On an Apple M4 Max, `vector_digits` is faster on rows of several fields and slower on a lone
+field (`%8.3f`: 5.0 ns against 4.3). Without NEON or AVX2, or with a non-contiguous `out`,
+`simd_to` is `to()` under either policy.
+
 ## Tables
 
 `#include <eaux/text/static_format/table.hpp>` formats data stored as one container per column
@@ -165,18 +187,21 @@ A policy has four flags, an inline and an outline flag for each of two sites: `r
 of `to`, the renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
 neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`
 (the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n`, `simd_to`
-and `table()` always use the default.
+and `table()` always use the default inlining
+policy; the template argument of `simd_to`, and of a table's `to` and `write`, chooses the digit stage instead.
 
 ## Benchmarks
 
-`make bench` (from `c++/`) builds `bench/` optimized with each compiler and runs it. CI only
-builds it. Each case writes into a preallocated buffer; the `string_` cases return
+`make bench` (from `c++/`) builds `bench/` optimized with each compiler and runs it. CI
+builds it, and runs only the SIMD and table cases, on x86-64 with AVX2, reporting them in the job
+summary. Each case writes into a preallocated buffer; the `string_` cases return
 `std::string`. The `row` cases format a 30-argument table row (two `%-12s` labels and 28
 `%10.4f`), and `row_ascii` passes the labels as `ascii_string_view`. The shortest `{}`, `%g` and
 `%e` cases and the float batch take 17-digit values from 1e-9 to 1e9; the batch writes 16 lines
 of `"%.6e %g %10.4f\n"` (48 float fields) per call. printf has no shortest form, so `_pfmt` and
 snprintf have no shortest case. The table cases format 1024 rows of three `{:10.3f}` columns:
 `table1024x3_table` uses `table()` and `table1024x3_simd_rows` calls `simd_to` once per row.
+The `_simd_` cases use `simd::scalar_digits`, and the `_vector` cases `simd::vector_digits`.
 
 `bench/bench.jsonl` is the benchmark history: one JSON object per commit, compiler and case,
 with the host, the compiler, whether the run was pinned, and each contender's median ns.

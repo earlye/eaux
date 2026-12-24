@@ -16,11 +16,22 @@
 #include <utility>
 #include <vector>
 
-// The opt-in SIMD path (simd_to) must write what the scalar path (to) writes, byte for byte, with
-// or without vector instructions in the build (without them it is the scalar path).
+// The opt-in SIMD path (simd_to) must write what the scalar path (to) writes, byte for byte, under
+// both digit policies, with or without vector instructions in the build (without them it is the
+// scalar path).
 
 using namespace eaux::text::static_format::literals;
 namespace simd = eaux::text::static_format::detail::simd;
+using eaux::text::static_format::simd::scalar_digits;
+using eaux::text::static_format::simd::vector_digits;
+
+// Without these, a build that lost its vector instructions would pass every test on the scalar
+// path. CMake defines the macro when EAUX_STATIC_FORMAT_AVX2 is on; arm64 always has NEON.
+#if defined(EAUX_STATIC_FORMAT_EXPECT_AVX2)
+static_assert(simd::available && simd::lanes == 4);
+#elif defined(__aarch64__)
+static_assert(simd::available);
+#endif
 
 namespace {
 
@@ -119,19 +130,31 @@ std::vector<double> pool() {
   return v;
 }
 
-template <class Format, class... Args>
-void same(Format const& f, Args const&... args) {
+template <class Digits, class Format, class... Args>
+void same_with(Format const& f, Args const&... args) {
   char scalar[2048];
   char vector[2048];
   std::memset(scalar, 0x55, sizeof scalar);
   std::memset(vector, 0x55, sizeof vector);
   char* const scalar_end = f.to(scalar + 8, args...);
-  char* const vector_end = f.simd_to(vector + 8, args...);
+  char* const vector_end = f.template simd_to<Digits>(vector + 8, args...);
   std::string const expected(scalar + 8, scalar_end);
   std::string const actual(vector + 8, vector_end);
   CHECK(actual == expected);
   // Whole buffers: bytes before the start and after the end must stay untouched.
   CHECK(std::memcmp(scalar, vector, sizeof scalar) == 0);
+}
+
+template <class Format, class... Args>
+void same(Format const& f, Args const&... args) {
+  same_with<scalar_digits>(f, args...);
+  same_with<vector_digits>(f, args...);
+  // The output of simd_to without a policy matches to() too.
+  char expected[2048];
+  char actual[2048];
+  std::string const a(expected, f.to(expected, args...));
+  std::string const b(actual, f.simd_to(actual, args...));
+  CHECK(a == b);
 }
 
 template <std::size_t N, class Format, class T = double>
@@ -175,6 +198,38 @@ TEST_CASE("simd_to matches to on rows of fixed-width %f fields") {
   differential<2>("{1:8.3f}{0:8.3f}"_bfmt, 21);
 }
 
+namespace {
+
+template <class Digits, class Format>
+void every_iterator(Format const& row, std::array<double, 4> const& v, std::string const& expected) {
+  std::string s(expected.size() + 4, '\x55');
+  auto const s_end = row.template simd_to<Digits>(s.begin(), v[0], v[1], v[2], v[3]);
+  CHECK(s_end - s.begin() == static_cast<std::ptrdiff_t>(expected.size()));
+  CHECK(s.substr(0, expected.size()) == expected);
+  CHECK(s.substr(expected.size()) == std::string(4, '\x55'));
+
+  std::vector<char> vec(expected.size() + 4, '\x55');
+  auto const vec_end = row.template simd_to<Digits>(vec.begin(), v[0], v[1], v[2], v[3]);
+  CHECK(vec_end - vec.begin() == static_cast<std::ptrdiff_t>(expected.size()));
+  CHECK(std::string(vec.begin(), vec.begin() + static_cast<std::ptrdiff_t>(expected.size())) == expected);
+  CHECK(vec[expected.size()] == '\x55');
+
+  std::string appended;
+  row.template simd_to<Digits>(std::back_inserter(appended), v[0], v[1], v[2], v[3]);
+  CHECK(appended == expected);
+
+  for (std::size_t shift = 1; shift < 8; ++shift) {
+    char raw[2048];
+    std::memset(raw, 0x55, sizeof raw);
+    char* const end = row.template simd_to<Digits>(raw + shift, v[0], v[1], v[2], v[3]);
+    CHECK(std::string(raw + shift, end) == expected);
+    CHECK(raw[shift - 1] == 0x55);
+    CHECK(*end == 0x55);
+  }
+}
+
+}  // namespace
+
 TEST_CASE("simd_to works with each kind of output iterator and any alignment") {
   static std::vector<double> const values = pool();
   auto const row = "%8.3f %8.3f %8.3f %8.3f\n"_pfmt;
@@ -184,30 +239,8 @@ TEST_CASE("simd_to works with each kind of output iterator and any alignment") {
     for (auto& x : v) x = i % 5 == 0 ? values[rng() % values.size()] : std::fmod(values[rng() % values.size()], 9000.0);
     std::string const expected = row(v[0], v[1], v[2], v[3]);
 
-    std::string s(expected.size() + 4, '\x55');
-    auto const s_end = row.simd_to(s.begin(), v[0], v[1], v[2], v[3]);
-    CHECK(s_end - s.begin() == static_cast<std::ptrdiff_t>(expected.size()));
-    CHECK(s.substr(0, expected.size()) == expected);
-    CHECK(s.substr(expected.size()) == std::string(4, '\x55'));
-
-    std::vector<char> vec(expected.size() + 4, '\x55');
-    auto const vec_end = row.simd_to(vec.begin(), v[0], v[1], v[2], v[3]);
-    CHECK(vec_end - vec.begin() == static_cast<std::ptrdiff_t>(expected.size()));
-    CHECK(std::string(vec.begin(), vec.begin() + static_cast<std::ptrdiff_t>(expected.size())) == expected);
-    CHECK(vec[expected.size()] == '\x55');
-
-    std::string appended;
-    row.simd_to(std::back_inserter(appended), v[0], v[1], v[2], v[3]);
-    CHECK(appended == expected);
-
-    for (std::size_t shift = 1; shift < 8; ++shift) {
-      char raw[2048];
-      std::memset(raw, 0x55, sizeof raw);
-      char* const end = row.simd_to(raw + shift, v[0], v[1], v[2], v[3]);
-      CHECK(std::string(raw + shift, end) == expected);
-      CHECK(raw[shift - 1] == 0x55);
-      CHECK(*end == 0x55);
-    }
+    every_iterator<scalar_digits>(row, v, expected);
+    every_iterator<vector_digits>(row, v, expected);
   }
 }
 
@@ -264,7 +297,7 @@ constexpr std::array<std::size_t, Count> field_offsets() {
 // Calls the kernel directly on groups of Count values and checks, against snprintf, that it
 // returns true exactly when every value is finite and fits the field, that it then writes the
 // right bytes and nothing else, and that it writes nothing when it returns false.
-template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Count>
+template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Count, class Digits>
 void kernel_group(std::uint64_t seed) {
   static std::vector<double> const values = pool();
   constexpr auto offsets = field_offsets<Width, Count>();
@@ -291,7 +324,7 @@ void kernel_group(std::uint64_t seed) {
     }
     char buffer[Count * Width + 16];
     std::memset(buffer, 0x55, sizeof buffer);
-    bool const took = simd::format_fixed<Width, Precision, Fill, Count, offsets>(v, buffer);
+    bool const took = simd::format_fixed<Width, Precision, Fill, Count, offsets, Digits>(v, buffer);
     CHECK(took == eligible);
     char reference[Count * Width + 16];
     std::memset(reference, 0x55, sizeof reference);
@@ -306,7 +339,8 @@ void kernel_group(std::uint64_t seed) {
 
 template <std::size_t Width, std::size_t Precision, char Fill, std::size_t... C>
 void kernel_counts(std::uint64_t seed, std::index_sequence<C...>) {
-  (kernel_group<Width, Precision, Fill, C + 1>(seed + C), ...);
+  (kernel_group<Width, Precision, Fill, C + 1, scalar_digits>(seed + C), ...);
+  (kernel_group<Width, Precision, Fill, C + 1, vector_digits>(seed + C), ...);
 }
 
 // Count 1 to the number of lanes.
@@ -332,6 +366,92 @@ TEST_CASE("the vector kernel agrees with snprintf for every group size and field
     kernel_all_counts<18, 12, '#'>(110);
     kernel_all_counts<20, 4>(111);
     kernel_all_counts<24, 6, '-'>(112);
+  } else {
+    CHECK_FALSE(simd::available);
+  }
+}
+
+namespace {
+
+// Values whose scaled form has every number of digits from 1 to 16, so that every count of
+// leading zeros in both halves of eight digits occurs: whole, on a tie, and next to a tie.
+[[maybe_unused]] std::vector<double> digit_values(std::size_t precision) {
+  std::vector<double> v;
+  std::mt19937_64 rng(20261221 + precision);
+  double const scale = simd::pow10(precision);
+  auto const add = [&](double scaled) {
+    for (double const x : {scaled / scale, (scaled + 0.5) / scale}) {
+      for (double const y : {x, std::nextafter(x, 0.0), std::nextafter(x, 1e300)}) {
+        v.push_back(y);
+        v.push_back(-y);
+      }
+    }
+  };
+  add(0.0);
+  std::uint64_t power = 1;
+  for (int digits = 1; digits <= 16; ++digits, power *= 10) {
+    add(static_cast<double>(power));
+    add(static_cast<double>(power * 10 - 1));
+    add(static_cast<double>(power + rng() % (power * 9)));
+    add(static_cast<double>(power + rng() % (power * 9)));
+  }
+  // Around 10^8, where the two halves meet.
+  for (std::uint64_t const scaled : {99999999ULL, 100000000ULL, 100000001ULL, 199999999ULL, 100000000000000ULL,
+                                     100000001000000ULL, 999999990000000ULL, 999999999999999ULL}) {
+    add(static_cast<double>(scaled));
+  }
+  return v;
+}
+
+template <class Digits, std::size_t Width, std::size_t Precision, char Fill>
+void sweep(std::vector<double> const& values) {
+  constexpr std::size_t n = simd::lanes;
+  constexpr auto offsets = field_offsets<Width, n>();
+  for (std::size_t i = 0; i < values.size(); ++i) {
+    double v[n];
+    std::string expected;
+    bool eligible = true;
+    for (std::size_t k = 0; k < n; ++k) {
+      // Every value goes through every lane.
+      v[k] = values[(i + k) % values.size()];
+      char text[512];
+      std::snprintf(text, sizeof text, "%.*f", static_cast<int>(Precision), v[k]);
+      std::size_t const len = std::strlen(text);
+      if (len > Width || len - 1 - (text[0] == '-' ? 1 : 0) > 15) {
+        eligible = false;
+      } else {
+        expected += std::string(Width - len, Fill) + text;
+      }
+    }
+    char buffer[n * Width + 16];
+    std::memset(buffer, 0x55, sizeof buffer);
+    bool const took = simd::format_fixed<Width, Precision, Fill, n, offsets, Digits>(v, buffer);
+    CHECK(took == eligible);
+    std::string const reference = (eligible ? expected : std::string(n * Width, '\x55')) + std::string(16, '\x55');
+    CHECK(std::string(buffer, sizeof buffer) == reference);
+  }
+}
+
+// Every width from the narrowest (Precision + 2) past the widest that a value can fill.
+template <std::size_t Precision, std::size_t... W>
+void sweep_widths(std::index_sequence<W...>) {
+  auto const values = digit_values(Precision);
+  (sweep<scalar_digits, Precision + 2 + W, Precision, ' '>(values), ...);
+  (sweep<vector_digits, Precision + 2 + W, Precision, ' '>(values), ...);
+  (sweep<vector_digits, Precision + 2 + W, Precision, '*'>(values), ...);
+}
+
+template <std::size_t... P>
+void sweep_precisions(std::index_sequence<P...>) {
+  (sweep_widths<P + 1>(std::make_index_sequence<22 - (P + 1)>{}), ...);
+}
+
+}  // namespace
+
+TEST_CASE("both digit policies agree with snprintf at every width and precision") {
+  if constexpr (simd::available) {
+    // Precisions 1 to 12 and widths up to 23.
+    sweep_precisions(std::make_index_sequence<simd::max_precision>{});
   } else {
     CHECK_FALSE(simd::available);
   }

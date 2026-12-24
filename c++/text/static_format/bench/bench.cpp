@@ -20,6 +20,8 @@
 
 using namespace eaux::text::static_format::literals;
 using eaux::text::ascii_string_view;
+using eaux::text::static_format::simd::scalar_digits;
+using eaux::text::static_format::simd::vector_digits;
 
 namespace {
 
@@ -176,15 +178,25 @@ BENCH(row_ascii_bfmt, [&] {
 
 // The opt-in SIMD path (simd_to) against the scalar path (to) on rows of fixed-precision fields:
 // a lone field, a short row, the 30-argument row, and a 128-field row. Without AVX2+FMA or NEON
-// simd_to is to(), so the pairs are equal.
+// simd_to is to(), so the pairs are equal. A `_simd_` case uses the default digit policy,
+// simd::scalar_digits, and the `_vector_` case after it uses simd::vector_digits.
 BENCH(float_simd_pfmt, "%8.3f"_pfmt.simd_to(buffer, d.doubles[k]));
+BENCH(float_vector_pfmt, "%8.3f"_pfmt.simd_to<vector_digits>(buffer, d.doubles[k]));
 BENCH(row_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
   return PFMT(PRINTF_ROW).simd_to(buffer, d.views[k], d.views[k + 1], VALUES);
 }());
+BENCH(row_vector_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(PRINTF_ROW).simd_to<vector_digits>(buffer, d.views[k], d.views[k + 1], VALUES);
+}());
 BENCH(row_ascii_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
   return PFMT(PRINTF_ROW).simd_to(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
+}());
+BENCH(row_ascii_vector_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(PRINTF_ROW).simd_to<vector_digits>(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
 }());
 
 #define R4 "%8.3f %8.3f %8.3f %8.3f\n"
@@ -195,6 +207,10 @@ BENCH(row4_pfmt, [&] {
 BENCH(row4_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
   return PFMT(R4).simd_to(buffer, V4(0));
+}());
+BENCH(row4_vector_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).simd_to<vector_digits>(buffer, V4(0));
 }());
 
 // Every field overflows its width, so the vector attempt always fails and the scalar path runs
@@ -207,12 +223,16 @@ BENCH(row4_wide_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
   return PFMT(R4).simd_to(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
 }());
+BENCH(row4_wide_vector_pfmt, [&] {
+  double const* v = &d.doubles[k];
+  return PFMT(R4).simd_to<vector_digits>(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
+}());
 
 #define F8 "%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f%9.3f"
 #define LONG_ROW F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 F8 "\n"
 constexpr std::size_t long_fields = 128;
 
-template <bool Simd>
+template <bool Simd, class Digits = scalar_digits>
 void long_row(benchmark::State& state) {
   static std::array<double, 256> const values = [] {
     std::array<double, 256> v;
@@ -226,7 +246,7 @@ void long_row(benchmark::State& state) {
     auto const run = [&]<std::size_t... K>(std::index_sequence<K...>) {
       constexpr auto format = PFMT(LONG_ROW);
       if constexpr (Simd) {
-        return format.simd_to(buffer, v[K]...);
+        return format.template simd_to<Digits>(buffer, v[K]...);
       } else {
         return format.to(buffer, v[K]...);
       }
@@ -238,6 +258,7 @@ void long_row(benchmark::State& state) {
 }
 BENCHMARK(long_row<false>)->Name("row128_pfmt");
 BENCHMARK(long_row<true>)->Name("row128_simd_pfmt");
+BENCHMARK(long_row<true, vector_digits>)->Name("row128_vector_pfmt");
 
 // A table of three columns and 1024 rows: the table formatter against simd_to row by row.
 constexpr std::size_t table_rows = 1024;
@@ -263,30 +284,34 @@ columns const& table_columns() {
   return cols;
 }
 
+template <class Digits>
 void table_columns_table(benchmark::State& state) {
   auto const& cols = table_columns();
   static std::vector<char> buffer(table_rows * table_row_length);
   auto const fmt = eaux::text::static_format::table().rows(table_row_format);
   for (auto _ : state) {
-    auto result = fmt.row_data(cols.a, cols.b, cols.c).to(buffer.data());
+    auto result = fmt.row_data(cols.a, cols.b, cols.c).template to<Digits>(buffer.data());
     benchmark::DoNotOptimize(result);
     benchmark::DoNotOptimize(buffer.data());
   }
 }
-BENCHMARK(table_columns_table)->Name("table1024x3_table");
+BENCHMARK(table_columns_table<scalar_digits>)->Name("table1024x3_table");
+BENCHMARK(table_columns_table<vector_digits>)->Name("table1024x3_table_vector");
 
+template <class Digits>
 void table_columns_rows(benchmark::State& state) {
   auto const& cols = table_columns();
   static std::vector<char> buffer(table_rows * table_row_length);
   constexpr auto format = table_row_format;
   for (auto _ : state) {
     char* out = buffer.data();
-    for (std::size_t i = 0; i < table_rows; ++i) out = format.simd_to(out, cols.a[i], cols.b[i], cols.c[i]);
+    for (std::size_t i = 0; i < table_rows; ++i) out = format.template simd_to<Digits>(out, cols.a[i], cols.b[i], cols.c[i]);
     benchmark::DoNotOptimize(out);
     benchmark::DoNotOptimize(buffer.data());
   }
 }
-BENCHMARK(table_columns_rows)->Name("table1024x3_simd_rows");
+BENCHMARK(table_columns_rows<scalar_digits>)->Name("table1024x3_simd_rows");
+BENCHMARK(table_columns_rows<vector_digits>)->Name("table1024x3_vector_rows");
 
 // Returning std::string.
 BENCH(string_hex_std_format, std::format("0x{:02X}", d.bytes[k]));

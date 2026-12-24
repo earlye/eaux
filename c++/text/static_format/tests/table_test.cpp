@@ -93,6 +93,14 @@ std::string run(Bound const& bound, std::size_t* overflowed = nullptr) {
   std::size_t const n = bound.to(out.data());
   if (overflowed) *overflowed = n;
   auto const end = bound.write(out.data()).out;
+  // The vector digit stage writes the same bytes and counts the same overflows.
+  std::string vectorized(4096, '\x55');
+  auto const result = bound.template write<simd::vector_digits>(vectorized.data());
+  CHECK(vectorized == out);
+  CHECK(result.overflowed == n);
+  std::ranges::fill(vectorized, '\x55');
+  CHECK(bound.template to<simd::scalar_digits>(vectorized.data()) == n);
+  CHECK(vectorized == out);
   out.resize(static_cast<std::size_t>(end - out.data()));
   return out;
 }
@@ -302,6 +310,10 @@ TEST_CASE("table: output to a non-contiguous iterator") {
   expected += "F\n";
   CHECK(out == expected);
   CHECK(overflowed == counted);
+  std::string vectorized;
+  CHECK(table().header("H\n"_bfmt).rows("{:8.3f}\n"_bfmt).footer("F\n"_bfmt).row_data(a).to<simd::vector_digits>(
+            std::back_inserter(vectorized)) == counted);
+  CHECK(vectorized == expected);
 }
 
 TEST_CASE("table: stays inside the buffer") {

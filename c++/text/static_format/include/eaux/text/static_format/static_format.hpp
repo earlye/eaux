@@ -122,13 +122,14 @@ class compiled_format {
   // are next to each other are rounded together in vector lanes (see detail/simd_float.hpp). The
   // output is byte-identical to to(); a group of fields that the vector path cannot decide is
   // formatted by the scalar path. Without AVX2+FMA or NEON, or with a non-contiguous `out`, this
-  // is to().
-  template <std::output_iterator<char const&> Out, class... Args>
+  // is to(). `Digits` chooses how the digits of those fields are converted: simd::scalar_digits
+  // (the default) or simd::vector_digits.
+  template <simd::digit_policy Digits = simd::scalar_digits, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out simd_to(Out out, Args const&... args) const {
     if constexpr (detail::simd::available && detail::char_contiguous<Out>) {
       auto* const first = std::to_address(out);
       detail::pointer_sink sink{first};
-      render_simd(sink, args...);
+      render_simd<Digits>(sink, args...);
       return out + (sink.out - first);
     } else {
       return to(std::move(out), args...);
@@ -251,7 +252,7 @@ class compiled_format {
   template <simd_step Step>
   static constexpr auto simd_layout = make_simd_layout<Step>();
 
-  template <simd_step Step, class Pack>
+  template <simd_step Step, class Digits, class Pack>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void emit_chunk(detail::pointer_sink& sink, Pack const& pack) {
     constexpr detail::field_spec spec = parsed.segments[Step.first].spec;
     constexpr auto& layout = simd_layout<Step>;
@@ -259,8 +260,8 @@ class compiled_format {
     [&]<std::size_t... K>(std::index_sequence<K...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
       ((values[K] = static_cast<double>(detail::pick<layout.arg[K]>(pack))), ...);
     }(std::make_index_sequence<Step.count>{});
-    if (detail::simd::format_fixed<spec.width, simd_precision(spec), spec.fill.bytes[0], Step.count, layout.offset>(values,
-                                                                                                                  sink.out))
+    if (detail::simd::format_fixed<spec.width, simd_precision(spec), spec.fill.bytes[0], Step.count, layout.offset,
+                                   Digits>(values, sink.out))
         [[likely]] {
       [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
         (copy_literal<Step.first + I>(sink.out + layout.literal_offset[Step.first + I]), ...);
@@ -279,7 +280,7 @@ class compiled_format {
     if constexpr (seg.kind == detail::segment_kind::literal) std::memcpy(at, parsed.text + seg.begin, seg.size);
   }
 
-  template <class... Args>
+  template <class Digits, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render_simd(detail::pointer_sink& sink, Args const&... args) {
     constexpr std::size_t unused = detail::first_unused_argument(parsed.segments, sizeof...(Args));
     constexpr bool all_used = detail::every_argument_used<Syn, unused, sizeof...(Args)>();
@@ -287,15 +288,15 @@ class compiled_format {
       detail::argument_pack<std::index_sequence_for<Args...>, Args...> const pack{{args}...};
       constexpr auto& plan = simd_plan<Args...>;
       [&]<std::size_t... P>(std::index_sequence<P...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
-        (simd_run<plan.steps[P]>(sink, pack), ...);
+        (simd_run<plan.steps[P], Digits>(sink, pack), ...);
       }(std::make_index_sequence<plan.size>{});
     }
   }
 
-  template <simd_step Step, class Pack>
+  template <simd_step Step, class Digits, class Pack>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE static void simd_run(detail::pointer_sink& sink, Pack const& pack) {
     if constexpr (Step.count > 0) {
-      emit_chunk<Step>(sink, pack);
+      emit_chunk<Step, Digits>(sink, pack);
     } else {
       emit<Step.first, inlining::default_policy>(sink, pack);
     }
@@ -388,7 +389,7 @@ struct invalid_format {
   Out to(Out out, Args const&...) const {
     return out;
   }
-  template <class Out, class... Args>
+  template <static_format::simd::digit_policy Digits = static_format::simd::scalar_digits, class Out, class... Args>
   Out simd_to(Out out, Args const&...) const {
     return out;
   }
