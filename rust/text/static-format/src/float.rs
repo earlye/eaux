@@ -103,7 +103,7 @@ fn round_tie_up(value: f64, text: &mut [u8]) {
         text == itoa::Buffer::new().format(value.abs() as u64).as_bytes()
     };
     // An even digit is below 9, so there is no carry.
-    if at_that_place && text[len - 1] % 2 == 0 {
+    if at_that_place && text[len - 1].is_multiple_of(2) {
         text[len - 1] += 1;
     }
 }

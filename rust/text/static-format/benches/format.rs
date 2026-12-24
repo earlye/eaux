@@ -37,7 +37,7 @@ impl Random {
     fn float(&mut self) -> f64 {
         let unit = |bits: u64| (bits >> 11) as f64 / (1u64 << 53) as f64;
         let magnitude = 10f64.powf(unit(self.next()) * 18.0 - 9.0);
-        if self.next() % 2 == 0 {
+        if self.next().is_multiple_of(2) {
             magnitude
         } else {
             -magnitude
