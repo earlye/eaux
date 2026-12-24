@@ -1,8 +1,8 @@
 //! Every supported spec and type against `format!`, over many values.
 //!
-//! Parsing is tested in `macros/src/parse.rs` and the macros in `macros.rs`. Here the values do the work, and the
-//! specs are built at run time through the functions that the macros call, so that every
-//! width and precision can be tried.
+//! Parsing is tested in `macros/src/parse.rs` and the macros in `macros.rs`. Here the values do
+//! the work, and the specs are built at run time through the functions that the macros call, so
+//! that every width and precision can be tried.
 
 use std::fmt::{Display, LowerHex};
 

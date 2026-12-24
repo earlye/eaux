@@ -148,8 +148,8 @@ fn parse_arg(arg: &str) -> Result<ArgRef, String> {
     }
 }
 
-/// An identifier or a keyword, as written. The tokenizer also takes surrounding whitespace,
-/// comments and `r#`, which the comparison rejects.
+/// An identifier or a keyword, as written. The tokenizer also takes surrounding whitespace and
+/// comments, which the comparison rejects. It takes `r#` too, which `format!` does not.
 fn is_name(text: &str) -> bool {
     text != "_"
         && !text.starts_with("r#")
@@ -166,7 +166,8 @@ fn parse_tail(tail: &str, spec: &mut Spec) -> Result<(), String> {
              and `x` are supported"
         )
     };
-    let mut rest = tail;
+    // `format!` accepts whitespace after a spec.
+    let mut rest = tail.trim_end();
     if let Some(after) = rest.strip_prefix('0') {
         // In `0$` the `0` is not the zero flag: it names argument 0 as the width, which is
         // unsupported, so the `$` is left to be rejected.
@@ -260,7 +261,6 @@ mod tests {
             "{:.3x}",
             "{:99999}",
             "{:.99999}",
-            "{:5 }",
         ] {
             assert!(parse(text).is_err(), "{text} parsed");
         }
