@@ -83,6 +83,22 @@ Same machine and settings, with random interleaving. `scalar_digits` is the code
 
 `vector_digits` is slower on a lone field, because it converts both lanes to use one of them.
 
-AVX2 has not been benchmarked. The `avx2` job in `.github/workflows/cpp.yml` reports it, next to
-the step 1 baseline, in the log and job summary of its pull request runs. The tests with
-`-mavx2 -mfma` passed on this machine when built for x86_64 and run under Rosetta.
+### AVX2
+
+CI run 51482586890 on a GitHub `ubuntu-24.04` runner (AMD EPYC 9V74), g++-14, median ns of 10
+repetitions. The baseline (`1301f24`) ran in the same job.
+
+| benchmark (`scalar_digits` name) | field | baseline | `scalar_digits` | `vector_digits` |
+|---|---|---:|---:|---:|
+| `float_simd_pfmt` | `%8.3f` | 39.6 | 41.3 | 31.3 |
+| `row4_simd_pfmt` | `%8.3f` x4 | 65.8 | 67.1 | 24.2 |
+| `row4_wide_simd_pfmt` | every field overflows | 104 | 108 | 108 |
+| `row_simd_pfmt` | `%10.4f` x28 | 449 | 466 | 237 |
+| `row_ascii_simd_pfmt` | `%10.4f` x28 | 439 | 457 | 219 |
+| `row128_simd_pfmt` | `%9.3f` x128 | 2063 | 2148 | 796 |
+| `table1024x3_table` | `{:10.3f}` x3 | 54034 | 56513 | 22535 |
+| `table1024x3_simd_rows` | `{:10.3f}` x3 | 80895 | 84983 | 48172 |
+
+`scalar_digits` measured 2 to 5% above the baseline. Each benchmark's variation within the run is
+1 to 4%, and the two binaries run one after the other, so this run does not show whether that
+difference is real.

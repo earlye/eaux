@@ -396,12 +396,11 @@ class bound_table {
     return overflowed;
   }
 
+  // Aggregate-initialized: MSVC warns (C4268) about an array that is default-constructed here.
   template <std::size_t RowLength, std::size_t FieldOffset>
-  static constexpr std::array<std::size_t, simd::lanes> batch_offsets = [] {
-    std::array<std::size_t, simd::lanes> o{};
-    for (std::size_t k = 0; k < simd::lanes; ++k) o[k] = k * RowLength + FieldOffset;
-    return o;
-  }();
+  static constexpr std::array<std::size_t, simd::lanes> batch_offsets = []<std::size_t... K>(std::index_sequence<K...>) {
+    return std::array<std::size_t, simd::lanes>{(K * RowLength + FieldOffset)...};
+  }(std::make_index_sequence<simd::lanes>{});
 
   template <class Digits, std::size_t I>
   void field(char* out, std::size_t i, std::size_t m, std::size_t& overflowed) const {
