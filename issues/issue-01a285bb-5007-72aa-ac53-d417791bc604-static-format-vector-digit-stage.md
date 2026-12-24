@@ -65,3 +65,24 @@ load (1-minute load average 2 to 4), so differences of a few percent are noise.
 | `row_simd_pfmt` | `%10.4f` x28, unaffected | 164 | 172 |
 | `table1024x3_table` | `{:10.3f}` x3, unaffected | 19262 | 19847 |
 | `table1024x3_simd_rows` | `{:10.3f}` x3, unaffected | 28023 | 28044 |
+
+### Step 2: the vector digit stage (NEON)
+
+Same machine and settings, with random interleaving. `scalar_digits` is the code of step 1.
+
+| benchmark (`scalar_digits` name) | field | `scalar_digits` | `vector_digits` |
+|---|---|---:|---:|
+| `float_simd_pfmt` | `%8.3f` | 4.33 | 5.01 |
+| `row4_simd_pfmt` | `%8.3f` x4 | 15.9 | 12.4 |
+| `row4_wide_simd_pfmt` | every field overflows | 75.5 | 75.7 |
+| `row_simd_pfmt` | `%10.4f` x28 | 173 | 124 |
+| `row_ascii_simd_pfmt` | `%10.4f` x28 | 171 | 122 |
+| `row128_simd_pfmt` | `%9.3f` x128 | 524 | 435 |
+| `table1024x3_table` | `{:10.3f}` x3 | 19845 | 14831 |
+| `table1024x3_simd_rows` | `{:10.3f}` x3 | 27988 | 15666 |
+
+`vector_digits` is slower on a lone field, because it converts both lanes to use one of them.
+
+AVX2 has not been benchmarked. The `avx2` job in `.github/workflows/cpp.yml` reports it, next to
+the step 1 baseline, once the branch is pushed. The tests with `-mavx2 -mfma` passed on this
+machine when built for x86_64 and run under Rosetta.
