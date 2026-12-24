@@ -65,6 +65,33 @@
 //! eaux_static_format::sformat!("", name = 2);
 //! ```
 //! ```compile_fail
+//! eaux_static_format::sformat!("{} {}", x = 1, 2);
+//! ```
+//! ```compile_fail
+//! eaux_static_format::sformat!("{x} {1}", x = 1, x = 2);
+//! ```
+//! ```compile_fail
+//! eaux_static_format::sformat!("{x} {1}", x = 1, r#x = 2);
+//! ```
+//!
+//! Nor does it take these as names:
+//!
+//! ```compile_fail
+//! let x = 1;
+//! eaux_static_format::sformat!("{ x}");
+//! ```
+//! ```compile_fail
+//! let x = 1;
+//! eaux_static_format::sformat!("{r#x}");
+//! ```
+//! ```compile_fail
+//! let x = 1;
+//! eaux_static_format::sformat!("{x/**/}");
+//! ```
+//! ```compile_fail
+//! eaux_static_format::sformat!("{_}", _ = 1);
+//! ```
+//! ```compile_fail
 //! let mut out = Vec::<u8>::new();
 //! eaux_static_format::swrite!(&mut out, "{}", 1);
 //! ```

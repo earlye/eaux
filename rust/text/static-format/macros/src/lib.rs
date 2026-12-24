@@ -2,10 +2,11 @@
 
 mod parse;
 
-use parse::{Align, ArgRef, Piece, Spec, parse};
+use parse::{Align, ArgRef, Conversion, Piece, Spec, parse};
 use proc_macro::TokenStream;
 use proc_macro2::{Ident, Span, TokenStream as Tokens};
 use quote::{format_ident, quote};
+use syn::ext::IdentExt;
 use syn::parse::{Parse, ParseStream};
 use syn::{Error, Expr, LitStr, Token};
 
@@ -17,22 +18,39 @@ struct Input {
 impl Parse for Input {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let format = input.parse()?;
-        let mut args = Vec::new();
+        let mut args: Vec<(Option<Ident>, Expr)> = Vec::new();
         while !input.is_empty() {
             input.parse::<Token![,]>()?;
             if input.is_empty() {
                 break;
             }
+            // A keyword can be a name too.
             let named =
-                input.peek(syn::Ident) && input.peek2(Token![=]) && !input.peek2(Token![==]);
+                input.peek(Ident::peek_any) && input.peek2(Token![=]) && !input.peek2(Token![==]);
             let name = if named {
-                let name = input.parse()?;
+                let name = input.call(Ident::parse_any)?.unraw();
                 input.parse::<Token![=]>()?;
                 Some(name)
             } else {
                 None
             };
-            args.push((name, input.parse()?));
+            let value = input.parse()?;
+            match &name {
+                Some(name) if args.iter().any(|(n, _)| n.as_ref() == Some(name)) => {
+                    return Err(Error::new(
+                        name.span(),
+                        format!("duplicate argument named `{name}`"),
+                    ));
+                }
+                None if args.iter().any(|(n, _)| n.is_some()) => {
+                    return Err(Error::new_spanned(
+                        &value,
+                        "positional arguments cannot follow named arguments",
+                    ));
+                }
+                _ => {}
+            }
+            args.push((name, value));
         }
         Ok(Self { format, args })
     }
@@ -112,9 +130,7 @@ fn expand(input: &Input, destination: Option<&Expr>) -> syn::Result<Tokens> {
                 match named.or_else(|| captured.iter().find(|c| c.0 == *name).map(|c| c.1)) {
                     Some(index) => index,
                     None => {
-                        let mut ident: Ident = syn::parse_str(name)
-                            .map_err(|_| fail(format!("`{name}` is not an argument name")))?;
-                        ident.set_span(span);
+                        let ident = captured_ident(name, span);
                         values.push(quote!(&#ident));
                         used.push(false);
                         captured.push((name.clone(), values.len() - 1));
@@ -168,6 +184,19 @@ fn expand(input: &Input, destination: Option<&Expr>) -> syn::Result<Tokens> {
     })
 }
 
+/// The variable that a name in the string captures. As `format!` does, a keyword becomes a
+/// raw identifier, unless it is one of those that cannot be.
+fn captured_ident(name: &str, span: Span) -> Ident {
+    let cannot_be_raw = matches!(name, "self" | "Self" | "super" | "crate");
+    // `syn` does not count `gen`, a keyword since the 2024 edition.
+    let keyword = name == "gen" || syn::parse_str::<Ident>(name).is_err();
+    if keyword && !cannot_be_raw {
+        Ident::new_raw(name, span)
+    } else {
+        Ident::new(name, span)
+    }
+}
+
 fn field(value: &Ident, spec: &Spec, out: &Ident) -> Tokens {
     let private = quote!(::eaux_static_format::__private);
     let padding = spec.padded().then(|| {
@@ -186,10 +215,10 @@ fn field(value: &Ident, spec: &Spec, out: &Ident) -> Tokens {
         let (zero, width) = (spec.zero, spec.width);
         quote!(&#private::Pad { fill: #fill, align: #align, zero: #zero, width: #width })
     });
-    let (name, precision) = match (spec.hex, spec.precision) {
-        (true, _) => ("hex", None),
-        (false, Some(precision)) => ("precise", Some(precision)),
-        (false, None) => ("display", None),
+    let (name, precision) = match spec.conversion {
+        Conversion::Hex => ("hex", None),
+        Conversion::Precise(precision) => ("precise", Some(precision)),
+        Conversion::Display => ("display", None),
     };
     let name = match padding {
         Some(_) => format_ident!("{}_padded", name),

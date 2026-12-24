@@ -1,5 +1,9 @@
 //! Parses a `format!` string into literal pieces and fields.
 
+use proc_macro2::Ident;
+use syn::ext::IdentExt;
+use syn::parse::Parser;
+
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub enum Align {
     Left,
@@ -23,8 +27,18 @@ pub struct Spec {
     pub align: Option<Align>,
     pub zero: bool,
     pub width: usize,
-    pub precision: Option<usize>,
-    pub hex: bool,
+    pub conversion: Conversion,
+}
+
+/// What a field does with its value.
+#[derive(Debug, PartialEq, Eq, Default, Clone, Copy)]
+pub enum Conversion {
+    #[default]
+    Display,
+    /// `.precision`
+    Precise(usize),
+    /// `x`
+    Hex,
 }
 
 impl Spec {
@@ -119,15 +133,29 @@ fn align_of(c: char) -> Option<Align> {
 }
 
 fn parse_arg(arg: &str) -> Result<ArgRef, String> {
+    // `format!` allows whitespace after the argument, and none before it.
+    let arg = arg.trim_end();
     if arg.is_empty() {
         Ok(ArgRef::Next)
     } else if arg.bytes().all(|b| b.is_ascii_digit()) {
         arg.parse()
             .map(ArgRef::Index)
             .map_err(|_| format!("argument index `{arg}` is too large"))
-    } else {
+    } else if is_name(arg) {
         Ok(ArgRef::Name(arg.to_string()))
+    } else {
+        Err(format!("`{arg}` is not an argument name"))
     }
+}
+
+/// An identifier or a keyword, as written. The tokenizer also takes surrounding whitespace,
+/// comments and `r#`, which the comparison rejects.
+fn is_name(text: &str) -> bool {
+    text != "_"
+        && !text.starts_with("r#")
+        && Ident::parse_any
+            .parse_str(text)
+            .is_ok_and(|ident| ident == text)
 }
 
 /// `['0'][width]['.' precision]['x']`, what follows the fill and the alignment.
@@ -140,7 +168,8 @@ fn parse_tail(tail: &str, spec: &mut Spec) -> Result<(), String> {
     };
     let mut rest = tail;
     if let Some(after) = rest.strip_prefix('0') {
-        // `0$` is a width taken from argument 0, not the zero flag.
+        // In `0$` the `0` is not the zero flag: it names argument 0 as the width, which is
+        // unsupported, so the `$` is left to be rejected.
         if !after.starts_with('$') {
             spec.zero = true;
             rest = after;
@@ -163,16 +192,12 @@ fn parse_tail(tail: &str, spec: &mut Spec) -> Result<(), String> {
     spec.width = number(&mut rest)?.unwrap_or(0);
     if let Some(after) = rest.strip_prefix('.') {
         rest = after;
-        spec.precision = Some(number(&mut rest)?.ok_or_else(unsupported)?);
-    }
-    if let Some(after) = rest.strip_prefix('x') {
-        spec.hex = true;
+        spec.conversion = Conversion::Precise(number(&mut rest)?.ok_or_else(unsupported)?);
+    } else if let Some(after) = rest.strip_prefix('x') {
+        spec.conversion = Conversion::Hex;
         rest = after;
     }
     if !rest.is_empty() {
-        return Err(unsupported());
-    }
-    if spec.hex && spec.precision.is_some() {
         return Err(unsupported());
     }
     Ok(())
@@ -204,11 +229,10 @@ mod tests {
                 align: Some(Align::Center),
                 zero: true,
                 width: 12,
-                precision: Some(3),
-                hex: false,
+                conversion: Conversion::Precise(3),
             }
         );
-        assert!(spec_of("{0:08x}").hex);
+        assert_eq!(spec_of("{0:08x}").conversion, Conversion::Hex);
         assert_eq!(spec_of("{:}<5}").fill, Some('}'));
         assert_eq!(spec_of("{:0<5}").fill, Some('0'));
         assert!(!spec_of("{:0<5}").zero);
@@ -237,6 +261,33 @@ mod tests {
             "{:99999}",
             "{:.99999}",
             "{:5 }",
+        ] {
+            assert!(parse(text).is_err(), "{text} parsed");
+        }
+    }
+
+    #[test]
+    fn widths_and_precisions_have_16_bits() {
+        assert_eq!(spec_of("{:65535}").width, 65535);
+        assert_eq!(spec_of("{:.65535}").conversion, Conversion::Precise(65535));
+        assert!(parse("{:65536}").is_err());
+        assert!(parse("{:.65536}").is_err());
+    }
+
+    #[test]
+    fn argument_names() {
+        let arg = |text| match parse(text).unwrap().pop().unwrap() {
+            Piece::Field { arg, .. } => arg,
+            other => panic!("not a field: {other:?}"),
+        };
+        for text in ["{x}", "{x }", "{x\t\n}", "{x :3}"] {
+            assert_eq!(arg(text), ArgRef::Name("x".into()), "{text}");
+        }
+        assert_eq!(arg("{0 }"), ArgRef::Index(0));
+        assert_eq!(arg("{ }"), ArgRef::Next);
+        assert_eq!(arg("{type}"), ArgRef::Name("type".into()));
+        for text in [
+            "{ x}", "{ 0}", "{r#x}", "{x/**/}", "{x.y}", "{x y}", "{_}", "{1x}",
         ] {
             assert!(parse(text).is_err(), "{text} parsed");
         }

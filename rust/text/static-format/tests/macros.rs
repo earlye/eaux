@@ -1,5 +1,8 @@
 //! What the macros make of a format string and its arguments, against `format!`.
 
+// `keyword_names` takes named arguments by position. The lint ignores an `allow` on the function.
+#![allow(named_arguments_used_positionally)]
+
 use std::borrow::Cow;
 use std::fmt::Write;
 
@@ -67,6 +70,49 @@ fn argument_forms() {
     same!("{} {name}", 1, name = "named beats captured");
     same!("{}", 1,);
     same!("{} {}", 1 + 2, if name == "x" { 3 } else { 4 });
+}
+
+/// `format!` allows whitespace after an argument name or index, and an argument of nothing
+/// but whitespace.
+#[test]
+fn whitespace_after_the_argument() {
+    // The local must lose to the named argument.
+    let x = "local";
+    same!("{x }|{x\t}|{x\n}|{x\u{3000}}|{x :>8}", x = "named");
+    same!("{x }|{x :>8}");
+    same!("{0 }|{ }|{ :>3}", 1, 2);
+}
+
+/// A keyword can name an argument, and a captured name can be `self` or a raw identifier.
+#[test]
+fn keyword_names() {
+    same!("{type}|{self}|{Self}|{crate}", type = 1, self = 2, Self = 3, crate = 4);
+    // A named argument can also be taken by position.
+    same!("{}|{}", gen = 1, _ = 2);
+    same!("{x}", r#x = 1);
+    let (r#type, r#gen, r#true) = (1, 2, 3);
+    same!("{type}|{gen}|{true}");
+
+    struct Me;
+    impl std::fmt::Display for Me {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("me")
+        }
+    }
+    impl eaux_static_format::__private::Display for Me {
+        fn display(&self, out: &mut String) {
+            out.push_str("me");
+        }
+        fn display_padded(&self, out: &mut String, _: &eaux_static_format::__private::Pad) {
+            out.push_str("me");
+        }
+    }
+    impl Me {
+        fn check(&self) {
+            same!("{self}|{self}");
+        }
+    }
+    Me.check();
 }
 
 #[test]
@@ -146,6 +192,9 @@ fn initial_capacity_matches_format() {
     capacity!("0x{:04x}", i);
     capacity!("{} and a tail of sixteen bytes or more", i);
     capacity!("id={i} name={s} done");
+    // A string that starts with a field: the estimate changes at 16 literal bytes.
+    capacity!("{}123456789012345", i);
+    capacity!("{}1234567890123456", i);
 }
 
 #[test]
