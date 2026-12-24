@@ -1,6 +1,6 @@
 //! Every supported spec and type against `format!`, over many values.
 //!
-//! The macros check their own parsing in `macros.rs`. Here the values do the work, and the
+//! Parsing is tested in `macros/src/parse.rs` and the macros in `macros.rs`. Here the values do the work, and the
 //! specs are built at run time through the functions that the macros call, so that every
 //! width and precision can be tried.
 
@@ -131,7 +131,7 @@ fn f64_shortest_ties() {
         assert_eq!(actual, format!("{value}"), "bits {:#x}", value.to_bits());
     };
     let mut random = Random(0x7777);
-    // Just below 2^53, with a fraction of one, two or three bits.
+    // From 2^46 to 2^53, where a value has up to 6 fraction bits.
     for base in 46..53 {
         for _ in 0..100_000 {
             let value = f64::from_bits((1023 + base) << 52 | random.next() >> 12);
@@ -295,14 +295,14 @@ const STRINGS: &[&str] = &[
 macro_rules! matrix {
     ($value:expr, $widths:expr, $precisions:expr, $check:ident) => {
         matrix!(@fills $value, $widths, $precisions, $check,
-            (' ', None, "", ""),
-            (' ', Some(Align::Left), "<", "0<"),
-            (' ', Some(Align::Center), "^", "0^"),
-            (' ', Some(Align::Right), ">", "0>")
+            (' ', None, ""),
+            (' ', Some(Align::Left), "<"),
+            (' ', Some(Align::Center), "^"),
+            (' ', Some(Align::Right), ">")
         );
     };
     (@fills $value:expr, $widths:expr, $precisions:expr, $check:ident,
-        $(($fill:literal, $align:expr, $spec:literal, $unused:literal)),*) => {$(
+        $(($fill:literal, $align:expr, $spec:literal)),*) => {$(
         for width in $widths {
             for precision in $precisions {
                 let pad = |zero| Pad { fill: $fill, align: $align, zero, width };
@@ -501,9 +501,40 @@ fn padded_integers() {
     padded_integer!(i128::MIN);
 }
 
+/// The flags that only `core` can apply reach the wrappers.
+#[test]
+fn direct_alternate_hex() {
+    for value in [0, 1, -1, 255, i64::MIN] {
+        let direct = Direct(value);
+        assert_eq!(format!("{direct:#x}"), format!("{value:#x}"));
+        assert_eq!(format!("{direct:#010x}"), format!("{value:#010x}"));
+        assert_eq!(format!("{direct:+x}"), format!("{value:+x}"));
+    }
+}
+
+#[test]
+fn direct_plus_sign() {
+    macro_rules! check {
+        ($value:expr) => {{
+            let value = $value;
+            let direct = Direct(value);
+            assert_eq!(format!("{direct:+}"), format!("{value:+}"));
+            assert_eq!(format!("{direct:+08}"), format!("{value:+08}"));
+            assert_eq!(format!("{direct:+.3}"), format!("{value:+.3}"));
+            assert_eq!(format!("{direct:*<+8.3}"), format!("{value:*<+8.3}"));
+        }};
+    }
+    for value in [1.5, -1.5, 0.0, -0.0, f64::INFINITY, f64::NAN, -f64::NAN] {
+        check!(value);
+    }
+    for value in [1.5f32, f32::NEG_INFINITY, f32::NAN] {
+        check!(value);
+    }
+}
+
 /// Every `f32` there is, shortest and `{:.3}`. Run it with `make test-exhaustive`.
 #[test]
-#[ignore = "takes minutes"]
+#[ignore = "takes about 90 seconds on 16 cores"]
 fn every_f32() {
     use std::fmt::Write;
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()) as u64;

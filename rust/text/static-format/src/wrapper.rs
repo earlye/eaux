@@ -25,7 +25,7 @@ macro_rules! integer {
         impl LowerHex for Direct<$type> {
             fn fmt(&self, f: &mut Formatter<'_>) -> Result {
                 let mut buffer = [0; HEX_LEN];
-                f.pad_integral(true, "", hex_digits((self.0 as $unsigned) as u128, &mut buffer))
+                f.pad_integral(true, "0x", hex_digits((self.0 as $unsigned) as u128, &mut buffer))
             }
         }
     )*};
@@ -41,6 +41,10 @@ macro_rules! float {
         impl Display for Direct<$type> {
             fn fmt(&self, f: &mut Formatter<'_>) -> Result {
                 let value = f64::from(self.0);
+                // `core` writes no sign for a NaN, but `pad_integral` adds the `+` of `{:+}`.
+                if value.is_nan() {
+                    return Display::fmt(&self.0, f);
+                }
                 let positive = float::sign_of(value).is_empty();
                 match f.precision() {
                     Some(precision) => float::with_fixed(value, precision, |digits| {
