@@ -141,6 +141,18 @@ fn cases(c: &mut Criterion) {
     case!(c, "float_width_prec", data(Random::float), "{:12.3}", |v| [
         *v
     ]);
+    // Outside the range of the `u128` arithmetic: a precision above 22, and values above
+    // 2^127, take the digit-by-digit conversion.
+    case!(c, "float_prec30", data(Random::float), "{:.30}", |v| [*v]);
+    case!(
+        c,
+        "float_huge_prec",
+        data(|r| r.float() * 1e60),
+        "{:.3}",
+        |v| [*v]
+    );
+    // Shortest digits far from 1, where the exponent form of ryu is laid out again.
+    case!(c, "float_huge", data(|r| r.float() * 1e60), "{}", |v| [*v]);
     case!(c, "str", data(Random::label), "{}", |v| [*v]);
     case!(c, "str_width", data(Random::label), "{:<12}", |v| [*v]);
     case!(
