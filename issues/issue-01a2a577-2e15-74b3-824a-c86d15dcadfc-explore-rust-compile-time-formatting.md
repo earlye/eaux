@@ -25,10 +25,12 @@ Build a prototype in `rust/text/static-format`, not for publishing.
   padding, `{:x}` and `{:.3}`. Output matches `format!` byte for byte,
   checked by tests. Width counts `char`s, as `format!` does.
 - Tables are not built; the verdict only discusses them.
-- Benchmark three things: `write!` with standard types, `write!` with
-  wrapper types that use the prototype's converters, and the prototype.
-  The first against the third is what matters; the middle one is there
-  because it is cheap.
+- Benchmark `format!`, which is what most people use and what the crate
+  is intended to replace, against a form of the prototype that also
+  returns a `String`. This comparison matters most.
+- Also benchmark writing into a reused buffer: `write!` with standard
+  types, `write!` with wrapper types that use the prototype's converters,
+  and the prototype.
 - The crate's README reports the speedup per case on the machine used and
   says whether it is worth building out.
 
