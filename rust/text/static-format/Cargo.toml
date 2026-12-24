@@ -1,0 +1,33 @@
+[package]
+name = "eaux-static-format"
+version = "0.0.1-alpha.1"
+edition = "2024"
+rust-version = "1.89"
+license = "MIT"
+description = "A prototype: format! syntax with a direct call per field, built to measure whether that is worth it."
+repository = "https://github.com/earlye/eaux"
+homepage = "https://github.com/earlye/eaux/tree/main/rust/text/static-format"
+readme = "README.md"
+publish = false
+
+# The proc macros need a crate of their own. It lives inside this one, and the default
+# members make a plain `cargo test` or `cargo clippy` cover both.
+[workspace]
+members = ["macros"]
+default-members = [".", "macros"]
+
+[dependencies]
+eaux-static-format-macros = { path = "macros" }
+itoa = "1"
+ryu = "1"
+
+[dev-dependencies]
+criterion = { version = "0.5", default-features = false, features = ["cargo_bench_support"] }
+
+[[bench]]
+name = "format"
+harness = false
+
+# The differential tests format millions of values.
+[profile.test]
+opt-level = 2
