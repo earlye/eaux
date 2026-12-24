@@ -49,3 +49,59 @@ jobs:
         run: cmake --build build --config Release --parallel 4
       - name: test
         run: ctest --test-dir build -C Release --output-on-failure --parallel 4
+
+  # AVX2 is off in the matrix above, so this job runs the static_format tests with it on, and
+  # reports the SIMD benchmarks of BASELINE and of this commit, built and run on the same runner.
+  # The numbers go to the log and the job summary. Nothing here passes or fails on a number.
+  avx2:
+    name: ubuntu g++-14 AVX2 (tests and benchmarks)
+    runs-on: ubuntu-24.04
+    env:
+      # The scalar digit stage that skips the high 8 digits, before the vector digit stage.
+      BASELINE: 1301f24d38c67c99f43d816339d56e9b8db26d2e
+      FILTER: 'simd|vector|table1024|row4_|row128'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: check for AVX2
+        run: |
+          lscpu | grep 'Model name'
+          grep -qw avx2 /proc/cpuinfo
+          grep -qw fma /proc/cpuinfo
+      - name: configure
+        run: >-
+          cmake -S c++ -B c++/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_COMPILER=g++-14
+          -DEAUX_WARNINGS_AS_ERRORS=ON -DEAUX_BUILD_BENCH=ON -DEAUX_STATIC_FORMAT_AVX2=ON
+      - name: build
+        run: cmake --build c++/build --parallel 4
+      - name: test
+        run: ctest --test-dir c++/build --output-on-failure --parallel 4
+      # A rewritten history can drop BASELINE; the current numbers are still reported then.
+      - name: build the baseline benchmark
+        continue-on-error: true
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" "$BASELINE"
+          cmake -S "$RUNNER_TEMP/baseline/c++" -B "$RUNNER_TEMP/baseline-build" -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-14 -DEAUX_BUILD_TESTS=OFF -DEAUX_BUILD_BENCH=ON -DEAUX_STATIC_FORMAT_AVX2=ON
+          cmake --build "$RUNNER_TEMP/baseline-build" --parallel 4
+      - name: benchmark
+        run: |
+          report() {
+            echo "### $1"
+            echo '```'
+            "$2" --benchmark_filter="$FILTER" --benchmark_repetitions=10 --benchmark_min_time=0.2s \
+              --benchmark_report_aggregates_only=true --benchmark_enable_random_interleaving=true |
+              grep -E '^Benchmark|_(median|cv) '
+            echo '```'
+          }
+          bench=text/static_format/bench/eaux_text_static_format_bench
+          {
+            lscpu | grep 'Model name'
+            if [ -x "$RUNNER_TEMP/baseline-build/$bench" ]; then
+              report "baseline $BASELINE" "$RUNNER_TEMP/baseline-build/$bench"
+            else
+              echo "The baseline $BASELINE did not build."
+            fi
+            report "this commit $GITHUB_SHA" "c++/build/$bench"
+          } | tee -a "$GITHUB_STEP_SUMMARY"

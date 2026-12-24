@@ -269,13 +269,15 @@ class bound_table {
 
   // Writes the table and returns the number of cells that overflowed (0 means clean). `out` must
   // have room for the header, `row_count()` times the row length in bytes and the footer.
-  template <std::output_iterator<char const&> Out>
+  // `Digits` is the digit stage of the vector path, as for simd_to: simd::scalar_digits (the
+  // default) or simd::vector_digits.
+  template <static_format::simd::digit_policy Digits = static_format::simd::scalar_digits, std::output_iterator<char const&> Out>
   std::size_t to(Out out) const {
-    return write(std::move(out)).overflowed;
+    return write<Digits>(std::move(out)).overflowed;
   }
 
   // Like `to`, and also returns the iterator past the output.
-  template <std::output_iterator<char const&> Out>
+  template <static_format::simd::digit_policy Digits = static_format::simd::scalar_digits, std::output_iterator<char const&> Out>
   table_result<Out> write(Out out) const {
     check();
     if constexpr (is_valid) {
@@ -284,7 +286,7 @@ class bound_table {
         char* p = first;
         if constexpr (!std::same_as<Header, none>) p = put_section<Header>(p, section_args(header_));
         std::size_t const n = row_count();
-        std::size_t const overflowed = write_rows(p, n);
+        std::size_t const overflowed = write_rows<Digits>(p, n);
         p += n * layout<Rows>::length;
         if constexpr (!std::same_as<Footer, none>) p = put_section<Footer>(p, section_args(footer_));
         return {out + (p - first), overflowed};
@@ -294,7 +296,7 @@ class bound_table {
         std::size_t const n = row_count();
         std::size_t const start = text.size();
         text.resize(start + n * layout<Rows>::length);
-        std::size_t const overflowed = write_rows(text.data() + start, n);
+        std::size_t const overflowed = write_rows<Digits>(text.data() + start, n);
         if constexpr (!std::same_as<Footer, none>) text += string_section<Footer>(section_args(footer_));
         return {std::copy(text.begin(), text.end(), std::move(out)), overflowed};
       }
@@ -381,6 +383,7 @@ class bound_table {
     }
   }
 
+  template <class Digits>
   std::size_t write_rows(char* out, std::size_t n) const {
     using L = layout<Rows>;
     constexpr std::size_t lanes = simd::lanes;
@@ -388,7 +391,7 @@ class bound_table {
     for (std::size_t i = 0; i < n; i += lanes) {
       std::size_t const m = std::min(lanes, n - i);
       for (std::size_t r = 0; r < m; ++r) std::memcpy(out + (i + r) * L::length, L::row_template.data(), L::length);
-      [&]<std::size_t... I>(std::index_sequence<I...>) { (field<I>(out, i, m, overflowed), ...); }(std::make_index_sequence<L::count>{});
+      [&]<std::size_t... I>(std::index_sequence<I...>) { (field<Digits, I>(out, i, m, overflowed), ...); }(std::make_index_sequence<L::count>{});
     }
     return overflowed;
   }
@@ -400,7 +403,7 @@ class bound_table {
     return o;
   }();
 
-  template <std::size_t I>
+  template <class Digits, std::size_t I>
   void field(char* out, std::size_t i, std::size_t m, std::size_t& overflowed) const {
     using L = layout<Rows>;
     constexpr segment seg = L::parsed.segments[I];
@@ -422,7 +425,7 @@ class bound_table {
             values = converted;
           }
           if (simd::format_fixed<width, Rows::simd_field_precision(seg.spec), spec.fill.bytes[0], simd::lanes,
-                                 batch_offsets<L::length, L::offset[I]>>(values, out + i * L::length)) [[likely]] {
+                                 batch_offsets<L::length, L::offset[I]>, Digits>(values, out + i * L::length)) [[likely]] {
             return;
           }
         }
