@@ -6,6 +6,7 @@
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/static_format/detail/types.hpp>
 #include <eaux/text/static_format/detail/write.hpp>
+#include <eaux/text/static_format/inlining.hpp>
 
 #include <cstdint>
 #include <format>
@@ -62,7 +63,7 @@ Out format_static(Out out, T const& value) {
   return F::format(spec, std::move(out), value);
 }
 
-template <field_spec Spec, fixed_string Raw, class Sink, class T>
+template <field_spec Spec, fixed_string Raw, inlining::policy P, class Sink, class T>
 void write_printf(Sink& sink, T const& value) {
   constexpr char conversion = Spec.conversion;
   if constexpr (conversion == 'd' || conversion == 'i' || conversion == 'u' || conversion == 'o' || conversion == 'x' ||
@@ -93,11 +94,11 @@ void write_printf(Sink& sink, T const& value) {
   } else if constexpr (conversion == 'V') {
     write_produced<Spec>(sink, [&](auto out) { format_static<Raw>(std::move(out), value); });
   } else {
-    write_float<Spec>(sink, value);
+    write_float<Spec, P>(sink, value);
   }
 }
 
-template <field_spec Spec, class Sink, class T>
+template <field_spec Spec, inlining::policy P, class Sink, class T>
 void write_brace_builtin(Sink& sink, T const& value) {
   constexpr char type = Spec.conversion;
   if constexpr (boolean<T>) {
@@ -123,7 +124,7 @@ void write_brace_builtin(Sink& sink, T const& value) {
       write_integer<Spec>(sink, value);
     }
   } else if constexpr (std::floating_point<T>) {
-    write_float<Spec>(sink, value);
+    write_float<Spec, P>(sink, value);
   } else if constexpr (brace_pointer<T>) {
     if constexpr (std::is_null_pointer_v<T>) {
       write_pointer<Spec>(sink, 0);
@@ -150,15 +151,17 @@ void write_brace_user(Sink& sink, T const& value) {
   });
 }
 
-template <field_spec Spec, std::size_t Arg, fixed_string Raw, class Sink, class T>
+template <field_spec Spec, std::size_t Arg, fixed_string Raw, inlining::policy P, class Sink, class T>
 void write_argument(Sink& sink, T const& value) {
   if constexpr (Spec.syn == syntax::printf) {
-    if constexpr (printf_argument<Arg + 1, Spec.conversion, Spec.ascii_only, T>()) write_printf<Spec, Raw>(sink, value);
+    if constexpr (printf_argument<Arg + 1, Spec.conversion, Spec.ascii_only, T>()) {
+      write_printf<Spec, Raw, P>(sink, value);
+    }
   } else if constexpr (brace_builtin<T>) {
     constexpr bool arithmetic = Spec.sign_mode != sign::none || Spec.alternate || Spec.zero;
     if constexpr (brace_builtin_argument<Arg, Spec.conversion, T, Spec.std_error, arithmetic,
                                          Spec.precision != no_precision>()) {
-      write_brace_builtin<Spec>(sink, value);
+      write_brace_builtin<Spec, P>(sink, value);
     }
   } else {
     if constexpr (brace_user_argument<Arg, T, (Raw.size() != 0)>()) write_brace_user<Raw>(sink, value);

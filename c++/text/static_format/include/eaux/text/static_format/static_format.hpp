@@ -20,6 +20,7 @@
 #include <eaux/text/static_format/detail/simd_float.hpp>
 #include <eaux/text/static_format/detail/sink.hpp>
 #include <eaux/text/static_format/detail/types.hpp>
+#include <eaux/text/static_format/inlining.hpp>
 #include <eaux/text/unicode/unicode.hpp>
 
 #include <algorithm>
@@ -72,22 +73,30 @@ class compiled_format {
   template <class... Args>
   std::string operator()(Args const&... args) const {
     detail::string_sink sink;
-    render(sink, args...);
+    render<inlining::default_policy>(sink, args...);
+    return std::move(sink).take();
+  }
+
+  // Like operator(), with inlining policy `P` (see inlining.hpp).
+  template <inlining::policy P = inlining::default_policy, class... Args>
+  std::string str(Args const&... args) const {
+    static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
+    detail::string_sink sink;
+    render<P>(sink, args...);
     return std::move(sink).take();
   }
 
   // Writes to `out` and returns the iterator past the output.
-  template <std::output_iterator<char const&> Out, class... Args>
+  // `P` is the inlining policy (see inlining.hpp).
+  template <inlining::policy P = inlining::default_policy, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out to(Out out, Args const&... args) const {
-    if constexpr (detail::char_contiguous<Out>) {
-      auto* const first = std::to_address(out);
-      detail::pointer_sink sink{first};
-      render(sink, args...);
-      return out + (sink.out - first);
+    static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
+    if constexpr (P.inline_render) {
+      return to_body<P>(std::move(out), args...);
+    } else if constexpr (P.outline_render) {
+      return to_outlined<P>(std::move(out), args...);
     } else {
-      detail::iterator_sink<Out> sink{std::move(out)};
-      render(sink, args...);
-      return std::move(sink.out);
+      return to_plain<P>(std::move(out), args...);
     }
   }
 
@@ -98,7 +107,7 @@ class compiled_format {
   template <std::output_iterator<char const&> Out, class... Args>
   std::format_to_n_result<Out> to_n(Out out, std::iter_difference_t<Out> n, Args const&... args) const {
     detail::string_sink sink;
-    render(sink, args...);
+    render<inlining::default_policy>(sink, args...);
     std::string_view const all = sink.view();
     std::string_view const fits = all.substr(0, unicode::byte_prefix(all, n > 0 ? static_cast<std::size_t>(n) : 0));
     if constexpr (detail::char_contiguous<Out>) {
@@ -128,6 +137,30 @@ class compiled_format {
   }
 
  private:
+  template <inlining::policy P, class Out, class... Args>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE Out to_body(Out out, Args const&... args) const {
+    if constexpr (detail::char_contiguous<Out>) {
+      auto* const first = std::to_address(out);
+      detail::pointer_sink sink{first};
+      render<P>(sink, args...);
+      return out + (sink.out - first);
+    } else {
+      detail::iterator_sink<Out> sink{std::move(out)};
+      render<P>(sink, args...);
+      return std::move(sink.out);
+    }
+  }
+
+  template <inlining::policy P, class Out, class... Args>
+  EAUX_STATIC_FORMAT_NOINLINE Out to_outlined(Out out, Args const&... args) const {
+    return to_body<P>(std::move(out), args...);
+  }
+
+  template <inlining::policy P, class Out, class... Args>
+  Out to_plain(Out out, Args const&... args) const {
+    return to_body<P>(std::move(out), args...);
+  }
+
   // One step of a SIMD plan: segments [first, last], formatted together when `count` > 0.
   struct simd_step {
     std::size_t first = 0;
@@ -236,7 +269,7 @@ class compiled_format {
       sink.out += layout.total;
     } else {
       [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
-        (emit<Step.first + I>(sink, pack), ...);
+        (emit<Step.first + I, inlining::default_policy>(sink, pack), ...);
       }(std::make_index_sequence<Step.last - Step.first + 1>{});
     }
   }
@@ -265,30 +298,76 @@ class compiled_format {
     if constexpr (Step.count > 0) {
       emit_chunk<Step, Digits>(sink, pack);
     } else {
-      emit<Step.first>(sink, pack);
+      emit<Step.first, inlining::default_policy>(sink, pack);
     }
   }
 
-  template <class Sink, class... Args>
-  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render(Sink& sink, Args const&... args) {
+  template <inlining::policy P, class Sink, class... Args>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render_body(Sink& sink, Args const&... args) {
     constexpr std::size_t unused = detail::first_unused_argument(parsed.segments, sizeof...(Args));
     constexpr bool all_used = detail::every_argument_used<Syn, unused, sizeof...(Args)>();
     if constexpr (detail::argument_count<Syn, arguments, sizeof...(Args)>() && all_used) {
       detail::argument_pack<std::index_sequence_for<Args...>, Args...> const pack{{args}...};
-      [&]<std::size_t... I>(std::index_sequence<I...>) EAUX_STATIC_FORMAT_ALWAYS_INLINE_LAMBDA {
-        (emit<I>(sink, pack), ...);
-      }(std::make_index_sequence<info.segments>{});
+      emit_all<P>(sink, pack, std::make_index_sequence<info.segments>{});
     }
   }
 
-  template <std::size_t I, class Sink, class Pack>
+  template <inlining::policy P, class Sink, class... Args>
+  EAUX_STATIC_FORMAT_NOINLINE static void render_outlined(Sink& sink, Args const&... args) {
+    render_body<P>(sink, args...);
+  }
+
+  template <inlining::policy P, class Sink, class... Args>
+  static void render_plain(Sink& sink, Args const&... args) {
+    render_body<P>(sink, args...);
+  }
+
+  template <inlining::policy P, class Sink, class... Args>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void render(Sink& sink, Args const&... args) {
+    if constexpr (P.inline_render) {
+      render_body<P>(sink, args...);
+    } else if constexpr (P.outline_render) {
+      render_outlined<P>(sink, args...);
+    } else {
+      render_plain<P>(sink, args...);
+    }
+  }
+
+  template <inlining::policy P, class Sink, class Pack, std::size_t... I>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void emit_all_body(Sink& sink, Pack const& pack, std::index_sequence<I...>) {
+    (emit<I, P>(sink, pack), ...);
+  }
+
+  template <inlining::policy P, class Sink, class Pack, std::size_t... I>
+  EAUX_STATIC_FORMAT_NOINLINE static void emit_all_outlined(Sink& sink, Pack const& pack,
+                                                            std::index_sequence<I...> seq) {
+    emit_all_body<P>(sink, pack, seq);
+  }
+
+  template <inlining::policy P, class Sink, class Pack, std::size_t... I>
+  static void emit_all_plain(Sink& sink, Pack const& pack, std::index_sequence<I...> seq) {
+    emit_all_body<P>(sink, pack, seq);
+  }
+
+  template <inlining::policy P, class Sink, class Pack, std::size_t... I>
+  EAUX_STATIC_FORMAT_ALWAYS_INLINE static void emit_all(Sink& sink, Pack const& pack, std::index_sequence<I...> seq) {
+    if constexpr (P.inline_render) {
+      emit_all_body<P>(sink, pack, seq);
+    } else if constexpr (P.outline_render) {
+      emit_all_outlined<P>(sink, pack, seq);
+    } else {
+      emit_all_plain<P>(sink, pack, seq);
+    }
+  }
+
+  template <std::size_t I, inlining::policy P, class Sink, class Pack>
   static void emit(Sink& sink, [[maybe_unused]] Pack const& pack) {
     constexpr detail::segment seg = parsed.segments[I];
     if constexpr (seg.kind == detail::segment_kind::literal) {
       sink.put(std::string_view(parsed.text + seg.begin, seg.size));
     } else {
       detail::write_argument<detail::without_offsets(seg.spec), seg.arg,
-                             detail::substring<S, seg.spec.raw_begin, seg.spec.raw_size>()>(
+                             detail::substring<S, seg.spec.raw_begin, seg.spec.raw_size>(), P>(
           sink, detail::pick<seg.arg>(pack));
     }
   }
@@ -302,7 +381,11 @@ struct invalid_format {
   std::string operator()(Args const&...) const {
     return {};
   }
-  template <class Out, class... Args>
+  template <inlining::policy = inlining::default_policy, class... Args>
+  std::string str(Args const&...) const {
+    return {};
+  }
+  template <inlining::policy = inlining::default_policy, class Out, class... Args>
   Out to(Out out, Args const&...) const {
     return out;
   }
