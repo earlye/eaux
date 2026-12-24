@@ -20,12 +20,13 @@
 namespace eaux::text::static_format::simd {
 
 // How the SIMD path (simd_to and the table formatter) turns rounded values into characters. It is
-// the caller's choice, as in fmt.simd_to<simd::vector_digits>(out, x), so that both can be
-// measured on the machine that matters. The output is the same either way.
+// the caller's choice, as in fmt.simd_to<simd::vector_digits>(out, x), so that they can
+// benchmark both on their own hardware. The output is the same either way.
 
 // Digits are converted one value at a time with 64-bit integer operations. The default.
 struct scalar_digits {};
-// Digits are converted for all values of a group at once in NEON or AVX2 registers.
+// Digits are converted in NEON or AVX2 registers. One conversion covers the whole group, except
+// with NEON in fields wider than 9 characters, where each conversion covers one value.
 struct vector_digits {};
 
 template <class T>
@@ -34,9 +35,11 @@ concept digit_policy = std::same_as<T, scalar_digits> || std::same_as<T, vector_
 }  // namespace eaux::text::static_format::simd
 
 // Opt-in SIMD path for %f fields with a fixed width: N fields are rounded in vector lanes (N is 4
-// with AVX2, 2 with NEON), and a lane's digits are laid out with a few integer operations. The
-// lanes that this path cannot decide (NaN, infinity, a value that needs more characters than the
-// field is wide, a scaled value of 10^15 or more) make the whole group return false, and the
+// with AVX2, 2 with NEON). The caller's digit policy decides how the digits are converted and
+// laid out: with integer operations on one value at a time (scalar_digits), or in NEON or AVX2
+// registers (vector_digits).
+// The lanes that this path cannot decide (NaN, infinity, a value that needs more characters than
+// the field is wide, a scaled value of 10^15 or more) make the whole group return false, and the
 // caller formats that group with the scalar path, so the output is identical either way.
 namespace eaux::text::static_format::detail::simd {
 
@@ -151,7 +154,6 @@ struct bytes {
   // An index of 0x80 gives a zero byte.
   static type shuffle(type v, type index) noexcept { return _mm_shuffle_epi8(v, index); }
   static type bit_or(type a, type b) noexcept { return _mm_or_si128(a, b); }
-  static type bit_and(type a, type b) noexcept { return _mm_and_si128(a, b); }
   static type eq(type a, type b) noexcept { return _mm_cmpeq_epi8(a, b); }
   // Signed comparison.
   static type lt(type a, type b) noexcept { return _mm_cmplt_epi8(a, b); }
@@ -180,7 +182,8 @@ inline __m256i ascii8_lanes(__m256i n) noexcept {
 }
 
 // Puts the digits of lane k at the front of out[k]: 16 digits of high * 10^8 + low, or the 8
-// digits of low (the other 8 bytes then mean nothing) when HasHigh is false.
+// digits of low when HasHigh is false (the other 8 bytes are then not this value's: they are
+// zero or hold another lane's digits).
 template <bool HasHigh>
 inline void lane_digits([[maybe_unused]] vec::type high, vec::type low, bytes::type (&out)[vec::lanes]) noexcept {
   auto const digits = [](vec::type x) noexcept { return ascii8_lanes(_mm256_cvtepu32_epi64(_mm256_cvttpd_epi32(x))); };
@@ -213,7 +216,6 @@ struct bytes {
   // An index of 0x80 gives a zero byte.
   static type shuffle(type v, type index) noexcept { return vqtbl1q_u8(v, index); }
   static type bit_or(type a, type b) noexcept { return vorrq_u8(a, b); }
-  static type bit_and(type a, type b) noexcept { return vandq_u8(a, b); }
   static type eq(type a, type b) noexcept { return vceqq_u8(a, b); }
   // Signed comparison.
   static type lt(type a, type b) noexcept { return vcltq_s8(vreinterpretq_s8_u8(a), vreinterpretq_s8_u8(b)); }
@@ -242,7 +244,8 @@ inline uint8x16_t ascii8_lanes(uint64x2_t n) noexcept {
 }
 
 // Puts the digits of lane k at the front of out[k]: 16 digits of high * 10^8 + low, or the 8
-// digits of low (the other 8 bytes then mean nothing) when HasHigh is false.
+// digits of low when HasHigh is false (the other 8 bytes are then not this value's: they are
+// zero or hold another lane's digits).
 template <bool HasHigh>
 inline void lane_digits([[maybe_unused]] vec::type high, vec::type low, bytes::type (&out)[vec::lanes]) noexcept {
   uint64x2_t const l = vcvtq_u64_f64(low);
@@ -259,10 +262,12 @@ inline void lane_digits([[maybe_unused]] vec::type high, vec::type low, bytes::t
 #endif
 
 // Where the last (up to 16) characters of a field come from. The characters of a value are its
-// `Digits` digits with a point before the last `Precision` of them; a field shows the end of that.
-template <std::size_t Width, std::size_t Precision, std::size_t Digits>
+// `DigitCount` digits with a point before the last `Precision` of them; a field shows the end of that.
+template <std::size_t Width, std::size_t Precision, std::size_t DigitCount>
 struct field_window {
   static constexpr std::size_t shown = Width < 16 ? Width : 16;
+  // Otherwise the index of the first character shown would be below zero.
+  static_assert(shown <= DigitCount + 1);
   // For each byte of the field: the digit to copy (0x80 for none), its number for comparing with
   // the count of blanks (127 where there is no digit), and the point.
   struct table_type {
@@ -276,11 +281,11 @@ struct field_window {
       t.source[j] = 0x80;
       t.digit[j] = 127;
       if (j >= shown) continue;
-      std::size_t const i = Digits + 1 - shown + j;
-      if (i == Digits - Precision) {
+      std::size_t const i = DigitCount + 1 - shown + j;
+      if (i == DigitCount - Precision) {
         t.point[j] = '.';
       } else {
-        std::size_t const d = i < Digits - Precision ? i : i - 1;
+        std::size_t const d = i < DigitCount - Precision ? i : i - 1;
         t.source[j] = t.digit[j] = static_cast<std::uint8_t>(d);
       }
     }
@@ -290,16 +295,18 @@ struct field_window {
 
 // Writes one field from the digits of its value: blanks the leading zeros (keeping one integral
 // digit), puts the sign before the first digit shown and inserts the point.
-template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Digits>
+template <std::size_t Width, std::size_t Precision, char Fill, std::size_t DigitCount>
 inline void put_field(bytes::type digits, bool negative, char* field) noexcept {
-  using window = field_window<Width, Precision, Digits>;
-  std::size_t const blank = bytes::first_nonzero(digits, Digits - 1 - Precision);
+  using window = field_window<Width, Precision, DigitCount>;
+  std::size_t const blank = bytes::first_nonzero(digits, DigitCount - 1 - Precision);
   auto const number = bytes::load(window::table.digit.data());
   auto text = bytes::bit_or(bytes::shuffle(digits, bytes::load(window::table.source.data())),
                             bytes::load(window::table.point.data()));
-  // When blank is 0 the value is not negative, and no digit is numbered -1.
-  auto const sign = bytes::bit_and(bytes::eq(number, bytes::set1(static_cast<int>(blank) - 1)), bytes::set1(negative ? 0xFF : 0));
-  auto const pad = bytes::select(sign, bytes::set1(Fill), bytes::set1('-'));
+  // The sign goes in the last blanked place, the digit numbered blank - 1. A negative value that
+  // gets here has such a place. When blank is 0 there is none (no digit is numbered -1), and the
+  // value is not negative.
+  auto const before_first = bytes::eq(number, bytes::set1(static_cast<int>(blank) - 1));
+  auto const pad = bytes::select(before_first, bytes::set1(Fill), bytes::set1(negative ? '-' : Fill));
   text = bytes::select(bytes::lt(number, bytes::set1(static_cast<int>(blank))), text, pad);
 
   char buffer[16];
@@ -319,14 +326,14 @@ inline void put_field(bytes::type digits, bool negative, char* field) noexcept {
 // field k at out + Offsets[k]. Returns false, with nothing written, unless every value is finite
 // and its rendering fits the field, so a field never widens here.
 template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Count, std::array<std::size_t, Count> Offsets,
-          class Policy = ::eaux::text::static_format::simd::scalar_digits>
+          ::eaux::text::static_format::simd::digit_policy Policy = ::eaux::text::static_format::simd::scalar_digits>
 inline bool format_fixed(double const* values, char* out) noexcept {
-  static_assert(::eaux::text::static_format::simd::digit_policy<Policy>);
   static_assert(supports(Width, Precision) && Count >= 1 && Count <= lanes);
   constexpr std::size_t digits = 16;
   constexpr double scale = pow10(Precision);
-  // r < 10^(Width - 1 - negative): at most Width - 1 - negative digits, of which at least
-  // Precision + 1 are shown, so a field holds the digits, the point and the sign.
+  // Beside the point and the sign of a negative value, a field has room for Width - 1 - negative
+  // digits, so r must be below 10^(Width - 1 - negative), and below max_scaled. At least
+  // Precision + 1 digits are always shown: where even those do not fit, the limit is 0.
   constexpr double limit_positive = Width - 1 >= Precision + 1 ? (Width - 1 >= 15 ? max_scaled : pow10(Width - 1)) : 0.0;
   constexpr double limit_negative = Width - 2 >= Precision + 1 ? (Width - 2 >= 15 ? max_scaled : pow10(Width - 2)) : 0.0;
 
@@ -415,7 +422,7 @@ inline bool format_fixed(double const* values, char* out) noexcept {
 #else
 
 template <std::size_t Width, std::size_t Precision, char Fill, std::size_t Count, std::array<std::size_t, Count> Offsets,
-          class Policy = ::eaux::text::static_format::simd::scalar_digits>
+          ::eaux::text::static_format::simd::digit_policy Policy = ::eaux::text::static_format::simd::scalar_digits>
 inline bool format_fixed(double const*, char*) noexcept {
   return false;
 }

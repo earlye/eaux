@@ -25,6 +25,14 @@ namespace simd = eaux::text::static_format::detail::simd;
 using eaux::text::static_format::simd::scalar_digits;
 using eaux::text::static_format::simd::vector_digits;
 
+// Without these, a build that lost its vector instructions would pass every test on the scalar
+// path. CMake defines the macro when EAUX_STATIC_FORMAT_AVX2 is on; arm64 always has NEON.
+#if defined(EAUX_STATIC_FORMAT_EXPECT_AVX2)
+static_assert(simd::available && simd::lanes == 4);
+#elif defined(__aarch64__)
+static_assert(simd::available);
+#endif
+
 namespace {
 
 // Values around the cases the vector path decides specially: ties of the scaled value, field
@@ -141,7 +149,7 @@ template <class Format, class... Args>
 void same(Format const& f, Args const&... args) {
   same_with<scalar_digits>(f, args...);
   same_with<vector_digits>(f, args...);
-  // Without a policy, simd_to is simd_to<scalar_digits>.
+  // The output of simd_to without a policy matches to() too.
   char expected[2048];
   char actual[2048];
   std::string const a(expected, f.to(expected, args...));

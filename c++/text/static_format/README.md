@@ -106,7 +106,7 @@ Rounding always runs in vector lanes. You choose how the digits are then convert
 namespace simd = eaux::text::static_format::simd;
 
 fmt.simd_to<simd::scalar_digits>(out, x, y);  // one value at a time; the default
-fmt.simd_to<simd::vector_digits>(out, x, y);  // all the values of a group at once
+fmt.simd_to<simd::vector_digits>(out, x, y);  // in NEON or AVX2 registers
 
 table_fmt.row_data(a, b).to<simd::vector_digits>(out);     // tables take the same choice
 table_fmt.row_data(a, b).write<simd::vector_digits>(out);

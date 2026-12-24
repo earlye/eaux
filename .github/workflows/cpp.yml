@@ -34,6 +34,9 @@ jobs:
           - name: windows MSVC
             os: windows-latest
             cmake_args: -DEAUX_WARNINGS_AS_ERRORS=ON
+          - name: windows MSVC AVX2
+            os: windows-latest
+            cmake_args: -DEAUX_WARNINGS_AS_ERRORS=ON -DEAUX_STATIC_FORMAT_AVX2=ON
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -50,14 +53,15 @@ jobs:
       - name: test
         run: ctest --test-dir build -C Release --output-on-failure --parallel 4
 
-  # AVX2 is off in the matrix above, so this job runs the static_format tests with it on, and
-  # reports the SIMD benchmarks of BASELINE and of this commit, built and run on the same runner.
-  # The numbers go to the log and the job summary. Nothing here passes or fails on a number.
+  # AVX2 is on only for MSVC in the matrix above, so this job runs the static_format tests with it
+  # on under g++, and reports the SIMD benchmarks of BASELINE and of this commit, built and run on
+  # the same runner. The numbers go to the log and the job summary. Nothing here passes or fails on a number.
   avx2:
     name: ubuntu g++-14 AVX2 (tests and benchmarks)
     runs-on: ubuntu-24.04
     env:
-      # The scalar digit stage that skips the high 8 digits, before the vector digit stage.
+      # The last commit before the vector digit stage. Its scalar stage already skips the high 8
+      # digits in fields of width 9 or less.
       BASELINE: 1301f24d38c67c99f43d816339d56e9b8db26d2e
       FILTER: 'simd|vector|table1024|row4_|row128'
     steps:
@@ -85,21 +89,26 @@ jobs:
           cmake -S "$RUNNER_TEMP/baseline/c++" -B "$RUNNER_TEMP/baseline-build" -DCMAKE_BUILD_TYPE=Release \
             -DCMAKE_CXX_COMPILER=g++-14 -DEAUX_BUILD_TESTS=OFF -DEAUX_BUILD_BENCH=ON -DEAUX_STATIC_FORMAT_AVX2=ON
           cmake --build "$RUNNER_TEMP/baseline-build" --parallel 4
+      # `shell: bash` turns on pipefail, so that a crash of a benchmark binary fails its pipe.
       - name: benchmark
+        shell: bash
         run: |
           report() {
+            local status=0
             echo "### $1"
             echo '```'
             "$2" --benchmark_filter="$FILTER" --benchmark_repetitions=10 --benchmark_min_time=0.2s \
               --benchmark_report_aggregates_only=true --benchmark_enable_random_interleaving=true |
-              grep -E '^Benchmark|_(median|cv) '
+              grep -E '^Benchmark|_(median|cv) ' || status=$?
             echo '```'
+            return "$status"
           }
           bench=text/static_format/bench/eaux_text_static_format_bench
           {
             lscpu | grep 'Model name'
             if [ -x "$RUNNER_TEMP/baseline-build/$bench" ]; then
-              report "baseline $BASELINE" "$RUNNER_TEMP/baseline-build/$bench"
+              report "baseline $BASELINE" "$RUNNER_TEMP/baseline-build/$bench" ||
+                echo "The baseline $BASELINE benchmark failed."
             else
               echo "The baseline $BASELINE did not build."
             fi

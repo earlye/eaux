@@ -98,6 +98,7 @@ std::string run(Bound const& bound, std::size_t* overflowed = nullptr) {
   auto const result = bound.template write<simd::vector_digits>(vectorized.data());
   CHECK(vectorized == out);
   CHECK(result.overflowed == n);
+  std::ranges::fill(vectorized, '\x55');
   CHECK(bound.template to<simd::scalar_digits>(vectorized.data()) == n);
   CHECK(vectorized == out);
   out.resize(static_cast<std::size_t>(end - out.data()));

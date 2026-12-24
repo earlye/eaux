@@ -28,6 +28,10 @@ if(EAUX_BUILD_TESTS)
       tests/table_test.cpp
     LIBRARIES eaux::text::static_format)
   target_compile_options(eaux_text_static_format_tests PRIVATE ${EAUX_STATIC_FORMAT_SIMD_FLAGS})
+  # With AVX2 asked for, the tests must not compile if the SIMD path is left out.
+  if(EAUX_STATIC_FORMAT_AVX2)
+    target_compile_definitions(eaux_text_static_format_tests PRIVATE EAUX_STATIC_FORMAT_EXPECT_AVX2)
+  endif()
   # Depth limits below the stress test's 64 arguments and 129 segments: recursing per argument
   # or per segment stops it compiling. MSVC has no template-depth switch, so there only the
   # constexpr limit applies.

@@ -84,5 +84,5 @@ Same machine and settings, with random interleaving. `scalar_digits` is the code
 `vector_digits` is slower on a lone field, because it converts both lanes to use one of them.
 
 AVX2 has not been benchmarked. The `avx2` job in `.github/workflows/cpp.yml` reports it, next to
-the step 1 baseline, once the branch is pushed. The tests with `-mavx2 -mfma` passed on this
-machine when built for x86_64 and run under Rosetta.
+the step 1 baseline, in the log and job summary of its pull request runs. The tests with
+`-mavx2 -mfma` passed on this machine when built for x86_64 and run under Rosetta.

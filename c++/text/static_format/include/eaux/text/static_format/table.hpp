@@ -269,8 +269,8 @@ class bound_table {
 
   // Writes the table and returns the number of cells that overflowed (0 means clean). `out` must
   // have room for the header, `row_count()` times the row length in bytes and the footer.
-  // `Digits` is the digit stage of the vector path, as for simd_to: simd::scalar_digits (the
-  // default) or simd::vector_digits.
+  // `Digits` chooses the digit stage of the vector path, as it does for simd_to:
+  // simd::scalar_digits (the default) or simd::vector_digits.
   template <static_format::simd::digit_policy Digits = static_format::simd::scalar_digits, std::output_iterator<char const&> Out>
   std::size_t to(Out out) const {
     return write<Digits>(std::move(out)).overflowed;
