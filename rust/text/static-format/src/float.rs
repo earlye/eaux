@@ -100,7 +100,7 @@ fn round_tie_up(value: f64, text: &mut [u8]) {
     let at_that_place = if decimals > 0 {
         len > decimals && text[len - decimals - 1] == b'.'
     } else {
-        std::str::from_utf8(text).ok().and_then(|t| t.parse().ok()) == Some(value.abs() as u64)
+        text == itoa::Buffer::new().format(value.abs() as u64).as_bytes()
     };
     // An even digit is below 9, so there is no carry.
     if at_that_place && text[len - 1] % 2 == 0 {
@@ -108,8 +108,8 @@ fn round_tie_up(value: f64, text: &mut [u8]) {
     }
 }
 
-/// Lays out the text of ryu, which may use an exponent and ends integers in `.0`, the way
-/// `Display` does.
+/// Lays out the text of ryu the way `Display` does. ryu may use an exponent, and it writes
+/// `.0` after an integer, which is stripped because `Display` writes none.
 fn positional<'a>(value: f64, shortest: &str, out: &'a mut [u8; SHORTEST_LEN]) -> &'a str {
     let mut out = Buffer::new(out);
     let Some(e) = shortest.bytes().position(|b| b == b'e') else {
@@ -271,7 +271,6 @@ fn fixed_exact(mantissa: u64, exponent: i32, precision: usize) -> String {
         let whole = if shift < 64 { mantissa >> shift } else { 0 };
         whole.to_string().into_bytes()
     };
-    let point = digits.len();
     // The fraction is `rest / 2^shift`.
     let mut rest = shifted(
         if shift < 64 {
@@ -313,9 +312,8 @@ fn fixed_exact(mantissa: u64, exponent: i32, precision: usize) -> String {
         }
     }
     if precision > 0 {
-        // A carry may have added a digit in front.
-        let point = point + (digits.len() - point - precision);
-        digits.insert(point, b'.');
+        // Counted from the end, because a carry may have added a digit in front.
+        digits.insert(digits.len() - precision, b'.');
     }
     String::from_utf8(digits).expect("digits are ASCII")
 }

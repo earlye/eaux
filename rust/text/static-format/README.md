@@ -17,7 +17,7 @@ swrite!(&mut buffer, "{id} {score:.3}");                     // like write!, int
 ## Scope
 
 - Values: all integer types, `f32`, `f64`, `str`, `String`, `Box<str>`, `Cow<str>`, and
-  references to them.
+  shared references to them.
 - Specs: `{}`, fill and alignment, `0`, width, `.precision` (floats and strings), `x`
   (integers). Width and precision count `char`s.
 - Arguments: `{}`, `{0}`, named arguments and captured variables.
@@ -25,7 +25,7 @@ swrite!(&mut buffer, "{id} {score:.3}");                     // like write!, int
 The output is byte for byte that of `format!`. Everything else fails to compile: `?`, `#`, `+`,
 `-`, `X`, `e`, `o`, `b`, `p`, `w$` and `.*`, `bool`, `char`, user types, and writing into
 anything but a `String`. A precision on an integer also fails, although `format!` accepts it
-and ignores it. So do widths and precisions above 65535.
+and ignores it. Widths and precisions above 65535 also fail to compile.
 
 ## Results
 
@@ -57,7 +57,7 @@ The cases:
 
 | case | format string | values |
 |---|---|---|
-| `int`, `int_width` | `{}`, `{:>20}` | `i64`, 1 to 18 digits |
+| `int`, `int_width` | `{}`, `{:>20}` | `i64`, 1 to 19 digits |
 | `hex` | `0x{:08x}` | `u32` |
 | `float`, `float_prec`, `float_width_prec`, `float_prec30` | `{}`, `{:.3}`, `{:12.3}`, `{:.30}` | `f64` with 53 random bits, 1e-9 to 1e9 |
 | `float_huge`, `float_huge_prec` | `{}`, `{:.3}` | the same times 1e60 |
@@ -77,7 +77,8 @@ How they are compared:
   both then grow the `String` while they write.
 - `write!` and `swrite!` append to one preallocated `String` that is cleared between calls.
 - `write!` + `Direct` is `write!` with wrapper types that use this crate's converters. It has
-  the calls of `format!` and the conversions of the prototype.
+  the calls of `format!` and the conversions of the prototype. Despite its name, `Direct`
+  keeps the function pointers of `format!`; only `swrite!` and `sformat!` call directly.
 
 ## What the numbers say
 
@@ -104,8 +105,8 @@ compared that way. The ratios on another machine may well differ.
 
 **Build it out only if there is a caller that formats many fields on a hot path, especially
 floats with a precision.** For such a caller the gain is large: a row of float columns takes
-less than a third of the time. For occasional messages it saves tens of nanoseconds at most, and
-it is not worth a second formatting macro.
+less than a third of the time. For occasional short messages with ordinary values it saves tens of
+nanoseconds at most, and it is not worth a second formatting macro.
 
 Before building it out, weigh these:
 

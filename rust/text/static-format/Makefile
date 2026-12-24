@@ -39,7 +39,7 @@ doc:
 bench:
 	$(CARGO) bench --bench format
 
-# Every f32 against format!. A few minutes on many cores.
+# Every f32 against format!. About 90 seconds on 16 cores.
 .PHONY: test-exhaustive
 test-exhaustive:
 	$(CARGO) test --release --test differential -- --ignored

@@ -28,7 +28,7 @@ impl Random {
         self.0.wrapping_mul(0x2545_f491_4f6c_dd1d)
     }
 
-    /// Of either sign, with 1 to 18 digits.
+    /// Of either sign, with 1 to 19 digits.
     fn int(&mut self) -> i64 {
         (self.next() as i64) >> (self.next() % 60)
     }
@@ -73,6 +73,9 @@ macro_rules! case {
             let expected = format!($format, $($arg),+);
             assert_eq!(sformat!($format, $($arg),+), expected);
             let mut out = String::new();
+            write!(out, $format, $($arg),+).unwrap();
+            assert_eq!(out, expected);
+            out.clear();
             swrite!(&mut out, $format, $($arg),+);
             assert_eq!(out, expected);
             out.clear();
@@ -141,9 +144,10 @@ fn cases(c: &mut Criterion) {
     case!(c, "float_width_prec", data(Random::float), "{:12.3}", |v| [
         *v
     ]);
-    // Outside the range of the `u128` arithmetic: a precision above 22, and values above
-    // 2^127, take the digit-by-digit conversion.
+    // A precision above 22 is outside the range of the `u128` arithmetic and takes the
+    // digit-by-digit conversion.
     case!(c, "float_prec30", data(Random::float), "{:.30}", |v| [*v]);
+    // So do values of 2^127 and above.
     case!(
         c,
         "float_huge_prec",
