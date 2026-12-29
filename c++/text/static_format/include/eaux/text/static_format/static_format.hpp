@@ -7,6 +7,7 @@
 //   std::string t = "{:>8.3f}|{}"_bfmt(x, name);  // std::format syntax
 //   char* end = "%d-%02d"_pfmt.to(buffer, y, m);
 //   auto [out, size] = "%s"_pfmt.to_n(buffer, n, label);
+//   std::string u = "{}"_bfmt_noinline(x);        // out of line by default (see inlining.hpp)
 //
 // The format string is a template argument, parsed once by the compiler into an array of
 // segments; each call expands that array over the arguments with a fold, so no parsing happens
@@ -51,7 +52,8 @@ constexpr std::size_t first_unused_argument(Segments const& segments, std::size_
 
 }  // namespace detail
 
-template <detail::syntax Syn, fixed_string S>
+// `Default` is the inlining policy of operator(), str and to when the call names none.
+template <detail::syntax Syn, fixed_string S, inlining::policy Default = inlining::default_policy>
 class compiled_format {
   static constexpr auto info = detail::scan<Syn>(S.view());
   static constexpr auto parsed = detail::build<Syn, info.text_size, info.segments>(S.view());
@@ -73,12 +75,12 @@ class compiled_format {
   template <class... Args>
   std::string operator()(Args const&... args) const {
     detail::string_sink sink;
-    render<inlining::default_policy>(sink, args...);
+    render<Default>(sink, args...);
     return std::move(sink).take();
   }
 
   // Like operator(), with inlining policy `P` (see inlining.hpp).
-  template <inlining::policy P = inlining::default_policy, class... Args>
+  template <inlining::policy P = Default, class... Args>
   std::string str(Args const&... args) const {
     static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
     detail::string_sink sink;
@@ -88,7 +90,7 @@ class compiled_format {
 
   // Writes to `out` and returns the iterator past the output.
   // `P` is the inlining policy (see inlining.hpp).
-  template <inlining::policy P = inlining::default_policy, std::output_iterator<char const&> Out, class... Args>
+  template <inlining::policy P = Default, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out to(Out out, Args const&... args) const {
     static_assert(inlining::valid(P), "inlining policy: render or float_field has both its inline and its outline flag set");
     if constexpr (P.inline_render) {
@@ -122,7 +124,7 @@ class compiled_format {
   // are next to each other are rounded together in vector lanes (see detail/simd_float.hpp). The
   // output is byte-identical to to(); a group of fields that the vector path cannot decide is
   // formatted by the scalar path. Without AVX2+FMA or NEON, or with a non-contiguous `out`, this
-  // is to(). `Digits` chooses how the digits of those fields are converted: simd::scalar_digits
+  // is to<inlining::default_policy>(). `Digits` chooses how the digits of those fields are converted: simd::scalar_digits
   // (the default) or simd::vector_digits.
   template <simd::digit_policy Digits = simd::scalar_digits, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out simd_to(Out out, Args const&... args) const {
@@ -132,7 +134,7 @@ class compiled_format {
       render_simd<Digits>(sink, args...);
       return out + (sink.out - first);
     } else {
-      return to(std::move(out), args...);
+      return to<inlining::default_policy>(std::move(out), args...);
     }
   }
 
@@ -399,11 +401,11 @@ struct invalid_format {
   }
 };
 
-template <syntax Syn, fixed_string S>
+template <syntax Syn, fixed_string S, inlining::policy Default = inlining::default_policy>
 constexpr auto make_format() {
   constexpr auto info = scan<Syn>(S.view());
   if constexpr (format_string_error<info.error, info.offset>()) {
-    return compiled_format<Syn, S>{};
+    return compiled_format<Syn, S, Default>{};
   } else {
     return invalid_format{};
   }
@@ -421,6 +423,17 @@ constexpr auto operator""_pfmt() {
 template <fixed_string S>
 constexpr auto operator""_bfmt() {
   return detail::make_format<detail::syntax::brace, S>();
+}
+
+// Like _pfmt and _bfmt, but a call that names no policy gets inlining::all_outline.
+template <fixed_string S>
+constexpr auto operator""_pfmt_noinline() {
+  return detail::make_format<detail::syntax::printf, S, inlining::all_outline>();
+}
+
+template <fixed_string S>
+constexpr auto operator""_bfmt_noinline() {
+  return detail::make_format<detail::syntax::brace, S, inlining::all_outline>();
 }
 
 }  // namespace literals
