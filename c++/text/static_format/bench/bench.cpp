@@ -25,6 +25,13 @@ using eaux::text::static_format::simd::vector_digits;
 
 namespace {
 
+// The inlining preset of every to() and str() call below (see inlining.hpp). CMake's
+// EAUX_STATIC_FORMAT_BENCH_INLINING sets it; simd_to and table() take no inlining policy.
+#ifndef EAUX_BENCH_INLINING
+#define EAUX_BENCH_INLINING default_policy
+#endif
+constexpr auto bench_policy = eaux::text::static_format::inlining::EAUX_BENCH_INLINING;
+
 constexpr std::size_t table_size = 64;
 
 struct inputs {
@@ -78,34 +85,34 @@ inputs const& data() {
 BENCH(hex_snprintf, std::snprintf(buffer, sizeof buffer, "0x%02X", d.bytes[k]));
 BENCH(hex_std_format_to, std::format_to(buffer, "0x{:02X}", d.bytes[k]));
 BENCH(hex_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("0x{:02X}"), d.bytes[k]));
-BENCH(hex_pfmt, "0x%02X"_pfmt.to(buffer, d.bytes[k]));
-BENCH(hex_bfmt, "0x{:02X}"_bfmt.to(buffer, d.bytes[k]));
+BENCH(hex_pfmt, "0x%02X"_pfmt.to<bench_policy>(buffer, d.bytes[k]));
+BENCH(hex_bfmt, "0x{:02X}"_bfmt.to<bench_policy>(buffer, d.bytes[k]));
 
 // "%8.3f"
 BENCH(float_snprintf, std::snprintf(buffer, sizeof buffer, "%8.3f", d.doubles[k]));
 BENCH(float_std_format_to, std::format_to(buffer, "{:8.3f}", d.doubles[k]));
 BENCH(float_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("{:8.3f}"), d.doubles[k]));
-BENCH(float_pfmt, "%8.3f"_pfmt.to(buffer, d.doubles[k]));
-BENCH(float_bfmt, "{:8.3f}"_bfmt.to(buffer, d.doubles[k]));
+BENCH(float_pfmt, "%8.3f"_pfmt.to<bench_policy>(buffer, d.doubles[k]));
+BENCH(float_bfmt, "{:8.3f}"_bfmt.to<bench_policy>(buffer, d.doubles[k]));
 
 // Shortest round-trip form; printf has no equivalent. The sci table has 17-digit values.
 BENCH(shortest_std_format_to, std::format_to(buffer, "{}", d.sci[k]));
 BENCH(shortest_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("{}"), d.sci[k]));
-BENCH(shortest_bfmt, "{}"_bfmt.to(buffer, d.sci[k]));
+BENCH(shortest_bfmt, "{}"_bfmt.to<bench_policy>(buffer, d.sci[k]));
 
 // "%g", precision 6 by default.
 BENCH(general_snprintf, std::snprintf(buffer, sizeof buffer, "%g", d.sci[k]));
 BENCH(general_std_format_to, std::format_to(buffer, "{:g}", d.sci[k]));
 BENCH(general_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("{:g}"), d.sci[k]));
-BENCH(general_pfmt, "%g"_pfmt.to(buffer, d.sci[k]));
-BENCH(general_bfmt, "{:g}"_bfmt.to(buffer, d.sci[k]));
+BENCH(general_pfmt, "%g"_pfmt.to<bench_policy>(buffer, d.sci[k]));
+BENCH(general_bfmt, "{:g}"_bfmt.to<bench_policy>(buffer, d.sci[k]));
 
 // "%e", precision 6 by default.
 BENCH(scientific_snprintf, std::snprintf(buffer, sizeof buffer, "%e", d.sci[k]));
 BENCH(scientific_std_format_to, std::format_to(buffer, "{:e}", d.sci[k]));
 BENCH(scientific_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("{:e}"), d.sci[k]));
-BENCH(scientific_pfmt, "%e"_pfmt.to(buffer, d.sci[k]));
-BENCH(scientific_bfmt, "{:e}"_bfmt.to(buffer, d.sci[k]));
+BENCH(scientific_pfmt, "%e"_pfmt.to<bench_policy>(buffer, d.sci[k]));
+BENCH(scientific_bfmt, "{:e}"_bfmt.to<bench_policy>(buffer, d.sci[k]));
 
 // Scientific output: 16 lines of three float fields each, one line per value of the sci table.
 #define BATCH(...)                                                    \
@@ -122,8 +129,8 @@ BENCH(float_batch_snprintf,
       BATCH(out += std::snprintf(out, static_cast<std::size_t>(buffer + sizeof buffer - out), "%.6e %g %10.4f\n", x, x, x)));
 BENCH(float_batch_std_format_to, BATCH(out = std::format_to(out, "{:.6e} {:g} {:10.4f}\n", x, x, x)));
 BENCH(float_batch_fmt_compile, BATCH(out = fmt::format_to(out, FMT_COMPILE("{:.6e} {:g} {:10.4f}\n"), x, x, x)));
-BENCH(float_batch_pfmt, BATCH(out = "%.6e %g %10.4f\n"_pfmt.to(out, x, x, x)));
-BENCH(float_batch_bfmt, BATCH(out = "{:.6e} {:g} {:10.4f}\n"_bfmt.to(out, x, x, x)));
+BENCH(float_batch_pfmt, BATCH(out = "%.6e %g %10.4f\n"_pfmt.to<bench_policy>(out, x, x, x)));
+BENCH(float_batch_bfmt, BATCH(out = "{:.6e} {:g} {:10.4f}\n"_bfmt.to<bench_policy>(out, x, x, x)));
 
 // A short mixed line.
 BENCH(mixed_snprintf,
@@ -133,8 +140,8 @@ BENCH(mixed_std_format_to,
       std::format_to(buffer, "{}: {} of {} done ({:5.1f}%)", d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
 BENCH(mixed_fmt_compile, fmt::format_to(buffer, FMT_COMPILE("{}: {} of {} done ({:5.1f}%)"), d.views[k], d.ints[k],
                                         d.ints[k + 1], d.doubles[k]));
-BENCH(mixed_pfmt, "%s: %d of %d done (%5.1f%%)"_pfmt.to(buffer, d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
-BENCH(mixed_bfmt, "{}: {} of {} done ({:5.1f}%)"_bfmt.to(buffer, d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
+BENCH(mixed_pfmt, "%s: %d of %d done (%5.1f%%)"_pfmt.to<bench_policy>(buffer, d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
+BENCH(mixed_bfmt, "{}: {} of {} done ({:5.1f}%)"_bfmt.to<bench_policy>(buffer, d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
 
 // A 30-argument table row: two padded labels and 28 numbers.
 #define F4 "%10.4f%10.4f%10.4f%10.4f"
@@ -160,20 +167,20 @@ BENCH(row_fmt_compile, [&] {
 }());
 BENCH(row_pfmt, [&] {
   double const* v = &d.doubles[k];
-  return PFMT(PRINTF_ROW).to(buffer, d.views[k], d.views[k + 1], VALUES);
+  return PFMT(PRINTF_ROW).to<bench_policy>(buffer, d.views[k], d.views[k + 1], VALUES);
 }());
 BENCH(row_bfmt, [&] {
   double const* v = &d.doubles[k];
-  return BFMT(BRACE_ROW).to(buffer, d.views[k], d.views[k + 1], VALUES);
+  return BFMT(BRACE_ROW).to<bench_policy>(buffer, d.views[k], d.views[k + 1], VALUES);
 }());
 // The same row with ascii_string_view labels, which skip the non-ASCII scan.
 BENCH(row_ascii_pfmt, [&] {
   double const* v = &d.doubles[k];
-  return PFMT(PRINTF_ROW).to(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
+  return PFMT(PRINTF_ROW).to<bench_policy>(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
 }());
 BENCH(row_ascii_bfmt, [&] {
   double const* v = &d.doubles[k];
-  return BFMT(BRACE_ROW).to(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
+  return BFMT(BRACE_ROW).to<bench_policy>(buffer, d.ascii[k], d.ascii[k + 1], VALUES);
 }());
 
 // The opt-in SIMD path (simd_to) against the scalar path (to) on rows of fixed-precision fields:
@@ -202,7 +209,7 @@ BENCH(row_ascii_vector_pfmt, [&] {
 #define R4 "%8.3f %8.3f %8.3f %8.3f\n"
 BENCH(row4_pfmt, [&] {
   double const* v = &d.doubles[k];
-  return PFMT(R4).to(buffer, V4(0));
+  return PFMT(R4).to<bench_policy>(buffer, V4(0));
 }());
 BENCH(row4_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
@@ -217,7 +224,7 @@ BENCH(row4_vector_pfmt, [&] {
 // after it: the worst case for simd_to.
 BENCH(row4_wide_pfmt, [&] {
   double const* v = &d.doubles[k];
-  return PFMT(R4).to(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
+  return PFMT(R4).to<bench_policy>(buffer, v[0] * 1e5, v[1] * 1e5, v[2] * 1e5, v[3] * 1e5);
 }());
 BENCH(row4_wide_simd_pfmt, [&] {
   double const* v = &d.doubles[k];
@@ -248,7 +255,7 @@ void long_row(benchmark::State& state) {
       if constexpr (Simd) {
         return format.template simd_to<Digits>(buffer, v[K]...);
       } else {
-        return format.to(buffer, v[K]...);
+        return format.template to<bench_policy>(buffer, v[K]...);
       }
     };
     auto result = run(std::make_index_sequence<long_fields>{});
@@ -316,14 +323,14 @@ BENCHMARK(table_columns_rows<vector_digits>)->Name("table1024x3_vector_rows");
 // Returning std::string.
 BENCH(string_hex_std_format, std::format("0x{:02X}", d.bytes[k]));
 BENCH(string_hex_fmt_compile, fmt::format(FMT_COMPILE("0x{:02X}"), d.bytes[k]));
-BENCH(string_hex_pfmt, "0x%02X"_pfmt(d.bytes[k]));
-BENCH(string_hex_bfmt, "0x{:02X}"_bfmt(d.bytes[k]));
+BENCH(string_hex_pfmt, "0x%02X"_pfmt.str<bench_policy>(d.bytes[k]));
+BENCH(string_hex_bfmt, "0x{:02X}"_bfmt.str<bench_policy>(d.bytes[k]));
 BENCH(string_mixed_std_format,
       std::format("{}: {} of {} done ({:5.1f}%)", d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
 BENCH(string_mixed_fmt_compile,
       fmt::format(FMT_COMPILE("{}: {} of {} done ({:5.1f}%)"), d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
-BENCH(string_mixed_pfmt, "%s: %d of %d done (%5.1f%%)"_pfmt(d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
-BENCH(string_mixed_bfmt, "{}: {} of {} done ({:5.1f}%)"_bfmt(d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
+BENCH(string_mixed_pfmt, "%s: %d of %d done (%5.1f%%)"_pfmt.str<bench_policy>(d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
+BENCH(string_mixed_bfmt, "{}: {} of {} done ({:5.1f}%)"_bfmt.str<bench_policy>(d.views[k], d.ints[k], d.ints[k + 1], d.doubles[k]));
 BENCH(string_row_std_format, [&] {
   double const* v = &d.doubles[k];
   return std::format(BRACE_ROW, d.views[k], d.views[k + 1], VALUES);
@@ -334,11 +341,11 @@ BENCH(string_row_fmt_compile, [&] {
 }());
 BENCH(string_row_pfmt, [&] {
   double const* v = &d.doubles[k];
-  return PFMT(PRINTF_ROW)(d.views[k], d.views[k + 1], VALUES);
+  return PFMT(PRINTF_ROW).str<bench_policy>(d.views[k], d.views[k + 1], VALUES);
 }());
 BENCH(string_row_bfmt, [&] {
   double const* v = &d.doubles[k];
-  return BFMT(BRACE_ROW)(d.views[k], d.views[k + 1], VALUES);
+  return BFMT(BRACE_ROW).str<bench_policy>(d.views[k], d.views[k + 1], VALUES);
 }());
 
 }  // namespace
