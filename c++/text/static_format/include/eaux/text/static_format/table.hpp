@@ -182,17 +182,17 @@ class table_formats {
  public:
   template <class F>
   constexpr auto header(F) const noexcept {
-    static_assert(detail::table_impl::section_format<F>, "static_format table: header() takes a format built with _bfmt or _pfmt");
+    static_assert(detail::table_impl::section_format<F>, "static_format table: header() takes a format built with _bfmt or _pfmt (or their _noinline forms)");
     return table_formats<F, Rows, Footer>{};
   }
   template <class F>
   constexpr auto rows(F) const noexcept {
-    static_assert(detail::table_impl::row_format<F>, "static_format table: rows() takes a format built with _bfmt or _pfmt");
+    static_assert(detail::table_impl::row_format<F>, "static_format table: rows() takes a format built with _bfmt or _pfmt (or their _noinline forms)");
     return table_formats<Header, F, Footer>{};
   }
   template <class F>
   constexpr auto footer(F) const noexcept {
-    static_assert(detail::table_impl::section_format<F>, "static_format table: footer() takes a format built with _bfmt or _pfmt");
+    static_assert(detail::table_impl::section_format<F>, "static_format table: footer() takes a format built with _bfmt or _pfmt (or their _noinline forms)");
     return table_formats<Header, Rows, F>{};
   }
 

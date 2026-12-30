@@ -1,12 +1,12 @@
 # eaux::text::static_format
 
-Formatting with the format string parsed by the compiler. Two literal suffixes, one per syntax:
+Formatting with the format string parsed by the compiler. Two literal suffixes, one per syntax, each also with a `_noinline` form:
 
 - `"0x%02X"_pfmt` takes printf syntax, plus boost's `%N%`.
 - `"{:#04x}"_bfmt` takes `std::format`'s replacement-field syntax.
 
-Each suffix also has a `_noinline` form, `_pfmt_noinline` and `_bfmt_noinline`. It takes the same
-syntax and produces the same output, but its calls are kept out of line by default (see
+The `_noinline` forms, `_pfmt_noinline` and `_bfmt_noinline`, take the same syntax and produce the
+same output, but their calls are kept out of line by default (see
 [Inlining policy](#inlining-policy)).
 
 The string becomes a template argument, is parsed at compile time into an array of segments,
@@ -118,7 +118,7 @@ table_fmt.row_data(a, b).write<simd::vector_digits>(out);
 
 On an Apple M4 Max, `vector_digits` is faster on rows of several fields and slower on a lone
 field (`%8.3f`: 5.0 ns against 4.3). Without NEON or AVX2, or with a non-contiguous `out`,
-`simd_to` is `to()` under either policy.
+`simd_to` writes what `to()` writes, under either digit policy.
 
 ## Tables
 

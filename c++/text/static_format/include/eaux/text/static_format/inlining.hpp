@@ -1,6 +1,6 @@
 #pragma once
 
-// The choice of what the compiler may inline, made per call with to<P> and str<P>. A call that
+// A policy chooses what the compiler may inline. A call chooses it with to<P> or str<P>; a call that
 // names no policy gets its format's default. A policy never changes the output.
 namespace eaux::text::static_format::inlining {
 
@@ -21,7 +21,7 @@ inline constexpr policy all_outline{.outline_render = true, .outline_float_field
 inline constexpr policy compiler_decides{};
 
 // The default of a _bfmt or _pfmt format; _bfmt_noinline and _pfmt_noinline default to
-// all_outline. to_n, simd_to and table() always use default_policy.
+// all_outline. to_n, simd_to and table() always use all_inline, whatever the format's default.
 inline constexpr policy default_policy = all_inline;
 
 constexpr bool valid(policy p) noexcept {

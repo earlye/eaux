@@ -55,6 +55,7 @@ constexpr std::size_t first_unused_argument(Segments const& segments, std::size_
 // `Default` is the inlining policy of operator(), str and to when the call names none.
 template <detail::syntax Syn, fixed_string S, inlining::policy Default = inlining::default_policy>
 class compiled_format {
+  static_assert(inlining::valid(Default), "inlining policy: render or float_field has both its inline and its outline flag set");
   static constexpr auto info = detail::scan<Syn>(S.view());
   static constexpr auto parsed = detail::build<Syn, info.text_size, info.segments>(S.view());
 
@@ -124,8 +125,8 @@ class compiled_format {
   // are next to each other are rounded together in vector lanes (see detail/simd_float.hpp). The
   // output is byte-identical to to(); a group of fields that the vector path cannot decide is
   // formatted by the scalar path. Without AVX2+FMA or NEON, or with a non-contiguous `out`, this
-  // is to<inlining::default_policy>(). `Digits` chooses how the digits of those fields are converted: simd::scalar_digits
-  // (the default) or simd::vector_digits.
+  // is to<inlining::default_policy>(). `Digits` chooses how the digits of those fields are
+  // converted: simd::scalar_digits (the default) or simd::vector_digits.
   template <simd::digit_policy Digits = simd::scalar_digits, std::output_iterator<char const&> Out, class... Args>
   EAUX_STATIC_FORMAT_ALWAYS_INLINE Out simd_to(Out out, Args const&... args) const {
     if constexpr (detail::simd::available && detail::char_contiguous<Out>) {

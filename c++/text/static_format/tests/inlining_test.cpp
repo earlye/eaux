@@ -75,6 +75,20 @@ static_assert(has_default<decltype("%d"_pfmt_noinline), static_format::detail::s
 static_assert(has_default<decltype("{}"_bfmt), static_format::detail::syntax::brace, "{}", inlining::all_inline>);
 static_assert(has_default<decltype("%d"_pfmt), static_format::detail::syntax::printf, "%d", inlining::all_inline>);
 
+// The checks above see only the type. These check that str and to, called with no policy, are the
+// all_outline specializations. operator() takes no template argument, so it cannot be checked this
+// way.
+template <class Format>
+constexpr bool str_and_to_default_to_outline() {
+  using str_type = std::string (Format::*)(int const&) const;
+  using to_type = char* (Format::*)(char*, int const&) const;
+  return static_cast<str_type>(&Format::str) == static_cast<str_type>(&Format::template str<inlining::all_outline, int>) &&
+         static_cast<to_type>(&Format::to) == static_cast<to_type>(&Format::template to<inlining::all_outline, char*, int>);
+}
+
+static_assert(str_and_to_default_to_outline<std::remove_cvref_t<decltype("{}"_bfmt_noinline)>>());
+static_assert(str_and_to_default_to_outline<std::remove_cvref_t<decltype("%d"_pfmt_noinline)>>());
+
 // Every entry point of `noinline` gives the output of `plain`, with and without an override.
 template <class Plain, class Noinline, class... Args>
 void expect_same_noinline(Plain const& plain, Noinline const& noinline, Args const&... args) {
@@ -98,11 +112,12 @@ void expect_same_noinline(Plain const& plain, Noinline const& noinline, Args con
 
 }  // namespace
 
-TEST_CASE("_noinline formats produce the output of the plain suffixes") {
+TEST_CASE("_noinline formats produce the same output as plain formats") {
   expect_same_noinline(printf_format, printf_noinline, -42, 7u, "ab", 3.14159, 12345.678, 255u);
   expect_same_noinline(brace_format, brace_noinline, -42, 7u, "ab", 3.14159, 12345.678, 255u);
 }
 
+// Checks only that table() accepts these formats and what it writes, not which policy it uses.
 TEST_CASE("table accepts _noinline formats") {
   auto const fmt = static_format::table()
                        .header("{:>6} {:>6}\n"_bfmt_noinline)
