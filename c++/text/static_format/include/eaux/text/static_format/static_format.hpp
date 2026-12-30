@@ -426,7 +426,7 @@ constexpr auto operator""_bfmt() {
   return detail::make_format<detail::syntax::brace, S>();
 }
 
-// Like _pfmt and _bfmt, but a call that names no policy gets inlining::all_outline.
+// Like _pfmt and _bfmt, but operator(), str and to default to inlining::all_outline.
 template <fixed_string S>
 constexpr auto operator""_pfmt_noinline() {
   return detail::make_format<detail::syntax::printf, S, inlining::all_outline>();

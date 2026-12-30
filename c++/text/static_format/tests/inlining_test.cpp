@@ -103,6 +103,9 @@ void expect_same_noinline(Plain const& plain, Noinline const& noinline, Args con
   CHECK(appended == expected);
   end = noinline.simd_to(buffer, args...);
   CHECK(std::string_view(buffer, static_cast<std::size_t>(end - buffer)) == expected);
+  appended.clear();
+  noinline.simd_to(std::back_inserter(appended), args...);
+  CHECK(appended == expected);
   auto const prefix = noinline.to_n(buffer, 5, args...);
   CHECK(std::string_view(buffer, static_cast<std::size_t>(prefix.out - buffer)) == expected.substr(0, 5));
   CHECK(static_cast<std::size_t>(prefix.size) == expected.size());

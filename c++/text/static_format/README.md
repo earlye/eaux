@@ -6,7 +6,7 @@ Formatting with the format string parsed by the compiler. Two literal suffixes, 
 - `"{:#04x}"_bfmt` takes `std::format`'s replacement-field syntax.
 
 The `_noinline` forms, `_pfmt_noinline` and `_bfmt_noinline`, take the same syntax and produce the
-same output, but their calls are kept out of line by default (see
+same output, but `operator()`, `str` and `to` are kept out of line by default (see
 [Inlining policy](#inlining-policy)).
 
 The string becomes a template argument, is parsed at compile time into an array of segments,
@@ -200,7 +200,7 @@ of `to`, the renderer and its segment loop) and `float_field` (the glue around t
 neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`,
 `all_outline` and `compiler_decides`.
 
-`to_n`, `simd_to` and `table()` ignore both the format's default and these policies: they always use
+`to_n`, `simd_to` and `table()` take no inlining policy. They always use
 `all_inline`, even for a `_noinline` format. The template argument of `simd_to`, and of a table's
 `to` and `write`, chooses the digit stage instead.
 

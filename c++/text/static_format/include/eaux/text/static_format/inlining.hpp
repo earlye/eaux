@@ -1,7 +1,8 @@
 #pragma once
 
-// A policy chooses what the compiler may inline. A call chooses it with to<P> or str<P>; a call that
-// names no policy gets its format's default. A policy never changes the output.
+// A policy chooses what the compiler may inline. A call chooses it with to<P> or str<P>; an
+// operator(), str or to call that names none gets its format's default. A policy never changes the
+// output.
 namespace eaux::text::static_format::inlining {
 
 // For each site, the inline flag forces it inline, the outline flag forces it out of line, and
