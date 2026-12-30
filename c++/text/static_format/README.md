@@ -171,9 +171,9 @@ for (auto const& t : tables) {
 
 ## Inlining policy
 
-By default, the code that formats each field is forced inline. That is fastest for loops of float fields
-and for short lines, but each further call of a format adds more code (see the measurements under
-Benchmarks). A call can choose another policy
+By default, the code that formats each field is forced inline. Under Apple clang 17.0 on arm64, that
+is fastest for loops of float fields and for short lines. It also makes each additional call site of
+a format add more code (see [Inlining presets](#inlining-presets)). A call can choose another policy
 as a template argument; the output is identical under every policy.
 
 ```cpp
@@ -320,9 +320,9 @@ forced inline (`EAUX_STATIC_FORMAT_ALWAYS_INLINE`); the float conversion itself 
 
 Median ns per call on an Apple M4 Max, macOS 15.7 (Darwin 24.6), CMake Release (`-O3`), Apple clang
 17.0 with its libc++, Google Benchmark 1.10.0, on battery power, unpinned. The code is commit
-`f7b2989` plus the preset switch in `bench/bench.cpp`. Each preset was built once, and the three
-binaries then ran in turn, five rounds of 5 repetitions each. A cell is the median of the five
-rounds' medians, written `_pfmt` / `_bfmt` (shortest `{}` has `_bfmt` only). The five rounds of a
+`f7b2989` plus the preset switch in `bench/bench.cpp` and `bench/CMakeLists.txt`. Each preset was
+built once, and the three binaries then ran in turn, five rounds of 5 repetitions each. A cell is
+the median of the five rounds' medians, written `_pfmt` / `_bfmt` (shortest `{}` has `_bfmt` only). The five rounds of a
 cell lie within 11% of each other. A `*` means that all five rounds were faster, or all five
 slower, than every round of `all_inline`. Treat an unmarked difference as noise.
 
@@ -342,36 +342,45 @@ slower, than every round of `all_inline`. Treat an unmarked difference as noise.
 | 30-argument row, `std::string` | 574 / 577 | 603 / 610\* | 603 / 588 |
 
 `all_inline` here is the default policy measured again in the same session. Its numbers are within
-5% of the Apple clang rows of the M4 Pro tables below, which come from a different machine and commit.
+5% of the Apple clang rows of the M4 Pro tables above, which come from a different machine and commit.
 
-To reproduce, build one directory per preset (`all_inline`, `compiler_decides` or `all_outline`),
-from `c++/`, then run the binaries in turn:
+To reproduce, run this from `c++/`. It builds one directory per preset, then runs the three binaries
+in turn for five rounds:
 
 ```sh
-cmake -S . -B build/bench-all_outline -DCMAKE_BUILD_TYPE=Release -DEAUX_BUILD_TESTS=OFF \
-  -DEAUX_BUILD_BENCH=ON -DEAUX_STATIC_FORMAT_BENCH_INLINING=all_outline
-cmake --build build/bench-all_outline --parallel
-build/bench-all_outline/text/static_format/bench/eaux_text_static_format_bench \
-  '--benchmark_filter=^(hex|float|shortest|general|scientific|float_batch|mixed|row|row_ascii|string_hex|string_mixed|string_row)_(pfmt|bfmt)$' \
-  --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_min_time=0.3s
+for p in all_inline compiler_decides all_outline; do
+  cmake -S . -B build/bench-$p -DCMAKE_BUILD_TYPE=Release -DEAUX_BUILD_TESTS=OFF \
+    -DEAUX_BUILD_BENCH=ON -DEAUX_STATIC_FORMAT_BENCH_INLINING=$p
+  cmake --build build/bench-$p --parallel
+done
+for round in 1 2 3 4 5; do
+  for p in all_inline compiler_decides all_outline; do
+    build/bench-$p/text/static_format/bench/eaux_text_static_format_bench \
+      '--benchmark_filter=^(hex|float|shortest|general|scientific|float_batch|mixed|row|row_ascii|string_hex|string_mixed|string_row)_(pfmt|bfmt)$' \
+      --benchmark_repetitions=5 --benchmark_report_aggregates_only=true --benchmark_min_time=0.3s \
+      --benchmark_out=build/bench-$p/round-$round.json --benchmark_out_format=json
+  done
+done
 ```
 
-What forcing the code inline buys, compared with the other two presets:
+The numbers in the table come from a run that also changed which preset went first in each round.
 
-- The float batch gains the most. It takes 29-32% longer under `compiler_decides` and 39% longer
-  under `all_outline`.
+How the other presets compare with the default, `all_inline`:
+
+- The float batch differs the most. It takes 29-32% longer under `compiler_decides` and 39-40%
+  longer under `all_outline`.
 - The short mixed line takes about 6% longer under `compiler_decides` and 15% longer under
   `all_outline`.
-- On `%e`, `compiler_decides` is 4-5% faster than the default, and `all_outline` is 18-20% slower.
-- Under `all_outline`, `0x%02X` into a buffer takes 3.5 ns (64%) longer, and `%g` 15-17% longer.
-  `%8.3f` with `_pfmt` takes 7% longer.
+- On `%e`, `compiler_decides` is 4-6% faster, and `all_outline` is 18-21% slower.
+- Under `all_outline`, `0x%02X` into a buffer takes 3.5 ns (65%) longer, and `%g` 15-17% longer.
+  `%8.3f` with `_pfmt` takes 8% longer.
 - The 30-argument row into a buffer shows no difference beyond noise.
-- Forcing the code inline did not slow the `std::string` results under this compiler. The other
-  presets were level or up to 7% slower.
+- No other preset returned a `std::string` faster than the default under this compiler. They were
+  level or up to 7% slower.
 
-What it costs is code size when one format is used in many places. The table gives the `__text`
-bytes of an object file in which 1, 2, 8 or 32 functions each call the short mixed line with
-`_pfmt.to` (Apple clang 17.0, `-O3 -DNDEBUG`):
+The cost of the default is code size when one format is used in many places. The table gives the
+`__text` bytes of an object file in which 1, 2, 8 or 32 functions each call the short mixed line with
+`_pfmt.to` (Apple clang 17.0, arm64):
 
 | call sites | `all_inline` | `compiler_decides` | `all_outline` |
 |---:|---:|---:|---:|
@@ -380,12 +389,54 @@ bytes of an object file in which 1, 2, 8 or 32 functions each call the short mix
 | 8 | 7788 | 5748 | 5748 |
 | 32 | 17724 | 8100 | 7812 |
 
-Each further call site adds about 410 bytes under `all_inline` and about 90-100 under the other
+Each additional call site adds about 410 bytes under `all_inline` and about 90-100 under the other
 two. The benchmark binary calls most formats from one place only, so there the default gives the
 smallest code: its `__text` is 2.3 KB smaller than under `compiler_decides` and 5.1 KB smaller
 than under `all_outline`.
 
-These presets have not been measured under g++, other clang versions or x86-64. An earlier
-comparison on Linux, made before the policies existed, found that forced inlining slowed g++'s
-`std::string` mixed line by about 25% with `_bfmt` and 6% with `_pfmt`, and clang's `_bfmt` row by
-about 10%. Measure your own case before you rely on either result.
+To reproduce the table, save this as `sites.cpp` in `c++/`:
+
+```cpp
+#include <eaux/text/static_format/static_format.hpp>
+#include <string_view>
+#include <utility>
+
+using namespace eaux::text::static_format::literals;
+constexpr auto policy = eaux::text::static_format::inlining::PRESET;
+
+template <int Site>
+[[gnu::noinline]] char* call(char* out, std::string_view s, int a, int b, double x) {
+  return "%s: %d of %d done (%5.1f%%)"_pfmt.to<policy>(out, s, a + Site, b, x);
+}
+
+using fn = char* (*)(char*, std::string_view, int, int, double);
+template <int... I>
+void fill(fn* table, std::integer_sequence<int, I...>) {
+  ((table[I] = &call<I>), ...);
+}
+void sites(fn* table) { fill(table, std::make_integer_sequence<int, SITES>{}); }
+```
+
+Then run this from `c++/`. It prints the `__text` size of each object file:
+
+```sh
+for n in 1 2 8 32; do
+  for p in all_inline compiler_decides all_outline; do
+    clang++ -std=c++23 -O3 -DNDEBUG -DPRESET=$p -DSITES=$n -Itext/static_format/include \
+      -Itext/ascii/include -Itext/unicode/include -c sites.cpp -o sites.o
+    echo "$n $p $(size -m sites.o | grep __text)"
+  done
+done
+```
+
+These presets have not been measured under g++, other clang versions or x86-64. A comparison on
+Linux (x86-64, g++ 15.2 and clang 21.1) predates the presets and has not been re-run. It compared
+forced inlining with leaving these functions to the compiler:
+
+- With forced inlining, the float batch was 28% faster under clang and 17-21% faster under g++.
+  Single fields stayed within 3%.
+- Some `std::string` results were slower. Under g++, the mixed line was about 25% slower with
+  `_bfmt` and 6% slower with `_pfmt`. Under clang, the `std::string` 30-argument row with `_bfmt`
+  was about 10% slower.
+
+Measure your own case before you rely on either set of results.
