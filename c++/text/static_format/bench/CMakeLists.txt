@@ -23,3 +23,9 @@ target_link_libraries(eaux_text_static_format_bench PRIVATE
   eaux::text::static_format benchmark::benchmark_main fmt::fmt)
 eaux_target_warnings(eaux_text_static_format_bench)
 target_compile_options(eaux_text_static_format_bench PRIVATE ${EAUX_STATIC_FORMAT_SIMD_FLAGS})
+
+# The inlining preset the to() and str() cases use: default_policy, all_inline, all_outline or
+# compiler_decides. record.py leaves it at the default.
+set(EAUX_STATIC_FORMAT_BENCH_INLINING default_policy CACHE STRING "static_format inlining preset to benchmark")
+target_compile_definitions(eaux_text_static_format_bench PRIVATE
+  EAUX_BENCH_INLINING=${EAUX_STATIC_FORMAT_BENCH_INLINING})
