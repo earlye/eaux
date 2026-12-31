@@ -1,9 +1,13 @@
 # eaux::text::static_format
 
-Formatting with the format string parsed by the compiler. Two literal suffixes, one per syntax:
+Formatting with the format string parsed by the compiler. Two literal suffixes, one per syntax, each also with a `_noinline` form:
 
 - `"0x%02X"_pfmt` takes printf syntax, plus boost's `%N%`.
 - `"{:#04x}"_bfmt` takes `std::format`'s replacement-field syntax.
+
+The `_noinline` forms, `_pfmt_noinline` and `_bfmt_noinline`, take the same syntax and produce the
+same output, but `operator()`, `str` and `to` are kept out of line by default (see
+[Inlining policy](#inlining-policy)).
 
 The string becomes a template argument, is parsed at compile time into an array of segments,
 and every call expands that array over the arguments. Nothing is parsed at run time, a bad
@@ -114,7 +118,7 @@ table_fmt.row_data(a, b).write<simd::vector_digits>(out);
 
 On an Apple M4 Max, `vector_digits` is faster on rows of several fields and slower on a lone
 field (`%8.3f`: 5.0 ns against 4.3). Without NEON or AVX2, or with a non-contiguous `out`,
-`simd_to` is `to()` under either policy.
+`simd_to` writes what `to()` writes, under either digit policy.
 
 ## Tables
 
@@ -176,20 +180,30 @@ is fastest for loops of float fields and for short lines. It also makes each add
 a format add more code (see [Inlining presets](#inlining-presets)). A call can choose another policy
 as a template argument; the output is identical under every policy.
 
+A format string can also choose its own default. A format written with `_bfmt_noinline` or
+`_pfmt_noinline` uses `all_outline` for `operator()`, `str` and `to` when the call names no
+policy, and a call can still override it with `str<P>` or `to<P>`. `_bfmt` and `_pfmt` default to
+`all_inline`. There are no suffixes for the other policies; choose those on each call.
+
 ```cpp
 namespace inlining = eaux::text::static_format::inlining;
 
 "{:8.3f}"_bfmt.to<inlining::all_outline>(buffer, x);
 std::string s = "{:8.3f}"_bfmt.str<inlining::compiler_decides>(x);
 "{:8.3f}"_bfmt.to<inlining::policy{.outline_float_field = true}>(buffer, x);
+
+"{:8.3f}"_bfmt_noinline.to(buffer, x);                        // all_outline
+"{:8.3f}"_bfmt_noinline.to<inlining::all_inline>(buffer, x);  // overridden by the call
 ```
 
 A policy has four flags, an inline and an outline flag for each of two sites: `render` (the body
 of `to`, the renderer and its segment loop) and `float_field` (the glue around the float conversion). A site with
-neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`
-(the default for `to`, `str` and `operator()`), `all_outline` and `compiler_decides`. `to_n`, `simd_to`
-and `table()` always use the default inlining
-policy; the template argument of `simd_to`, and of a table's `to` and `write`, chooses the digit stage instead.
+neither flag is left to the compiler; both flags on one site fails the build. Presets: `all_inline`,
+`all_outline` and `compiler_decides`.
+
+`to_n`, `simd_to` and `table()` take no inlining policy. They always use
+`all_inline`, even for a `_noinline` format. The template argument of `simd_to`, and of a table's
+`to` and `write`, chooses the digit stage instead.
 
 ## Benchmarks
 
